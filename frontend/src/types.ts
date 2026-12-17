@@ -79,14 +79,29 @@ export type Today = {
 
 export type Question = {
   id: string
-  mode: 'choose_meaning' | 'choose_word' | 'type_word'
+  mode: 'choose_meaning' | 'choose_word' | 'type_word' | 'choose_synonym'
   prompt: string
   pos: string
   options: string[]
+  /** Typed questions: an example with the word blanked out. */
+  sentence: string | null
 }
 
+/** Words to pair with meanings. Each word's id is its question's id. */
+export type MatchBoard = { words: { id: string; word: string }[]; meanings: string[] }
+
+export type Session = { questions: Question[]; boards: MatchBoard[] }
+
 /** What to pull for the Study screen. Without a deck, every word. */
-export type StudyRequest = { count: number; deck_id?: number }
+export type StudyRequest = {
+  count: number
+  deck_id?: number
+  mode: StudyMode
+  /** Matching: pairs at a time. */
+  pairs?: number
+}
+
+export type StudyMode = 'mixed' | Question['mode'] | 'match'
 
 /** Leave out both `choice` and `text` for "don't know". */
 export type AnswerInput = {
@@ -121,4 +136,5 @@ export type StudySettings = {
   new_words_per_day: number
   recall_target: number
   session_cap: number
+  pairs_per_match: number
 }

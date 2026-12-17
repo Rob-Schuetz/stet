@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { X } from 'lucide-react'
 import { FeedbackView } from '@/components/study/FeedbackView'
+import { MatchSession } from '@/components/study/MatchSession'
 import { QuestionView } from '@/components/study/QuestionView'
-import { Button, Card, ErrorNote, IconButton, Spinner } from '@/components/shared/ui'
+import { SessionFrame, Summary, type Result } from '@/components/study/SessionFrame'
+import { Button, ErrorNote, Spinner } from '@/components/shared/ui'
 import { useAnswer, useSession } from '@/lib/queries'
-import { count } from '@/lib/utils'
-import type { Feedback, Question, StudyRequest } from '@/types'
+import type { Feedback, Question, StudyMode, StudyRequest } from '@/types'
 
 /** A missed word comes back after this many other questions. */
 const ASK_AGAIN_AFTER = 5
@@ -20,7 +20,12 @@ export function SessionPage({ kind }: { kind: 'today' | 'study' }) {
   const [params] = useSearchParams()
   const request: StudyRequest | undefined =
     kind === 'study'
-      ? { count: Number(params.get('count')) || 10, deck_id: Number(params.get('deck')) || undefined }
+      ? {
+          count: Number(params.get('count')) || 10,
+          deck_id: Number(params.get('deck')) || undefined,
+          mode: (params.get('mode') as StudyMode | null) ?? 'mixed',
+          pairs: Number(params.get('pairs')) || undefined,
+        }
       : undefined
   const session = useSession(request)
 
@@ -54,16 +59,12 @@ export function SessionPage({ kind }: { kind: 'today' | 'study' }) {
       </div>
     )
   }
-  return (
-    <Session
-      questions={session.data.questions}
-      onLeave={leave}
-      onMore={request && (() => void session.refetch())}
-    />
-  )
+  const onMore = request && (() => void session.refetch())
+  if (request?.mode === 'match') {
+    return <MatchSession boards={session.data.boards} onLeave={leave} onMore={onMore} />
+  }
+  return <Session questions={session.data.questions} onLeave={leave} onMore={onMore} />
 }
-
-type Result = { word: string; right: boolean }
 
 function Session({
   questions,
@@ -127,98 +128,35 @@ function Session({
   }
 
   return (
-    <div ref={screen} className="flex min-h-dvh flex-col pt-[env(safe-area-inset-top)]">
-      <header className="mx-auto flex w-full max-w-2xl items-center gap-3 px-2 py-2 sm:px-4">
-        <IconButton aria-label="End session" onClick={onLeave}>
-          <X className="size-5" />
-        </IconButton>
-        <div
-          role="progressbar"
-          aria-label="Session progress"
-          aria-valuenow={Math.round(progress * 100)}
-          className="stet-progress flex-1"
-          style={{ '--progress': `${progress * 100}%` } as React.CSSProperties}
-        />
-        <span className="min-w-16 pr-2 text-right text-sm text-gray-600">
-          {question ? `${queue.length} left` : ''}
-        </span>
-      </header>
-      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4">
-        {!question ? (
-          <Summary results={[...results.values()]} onLeave={onLeave} onMore={onMore} />
-        ) : (
-          <QuestionView
-            key={question.id}
-            question={question}
-            choice={choice}
-            rightChoice={feedback?.right_choice ?? undefined}
-            pending={answer.isPending}
-            nearMiss={answer.data?.result === 'near_miss' ? answer.data.message : undefined}
-            error={answer.error?.message}
-            onAnswer={submit}
-          >
-            {feedback && (
-              <FeedbackView
-                feedback={feedback}
-                mode={question.mode}
-                onNext={next}
-                onOverridden={overridden}
-              />
-            )}
-          </QuestionView>
-        )}
-      </main>
-    </div>
-  )
-}
-
-function Summary({
-  results,
-  onLeave,
-  onMore,
-}: {
-  results: Result[]
-  onLeave: () => void
-  onMore?: () => void
-}) {
-  const missed = results.filter((r) => !r.right)
-  return (
-    <Card className="my-4 p-5 sm:p-8">
-      <h1 className="text-3xl font-semibold">
-        {results.length
-          ? 'Session finished'
-          : onMore
-            ? 'No words to study here'
-            : 'Nothing left to study today'}
-      </h1>
-      {results.length > 0 && (
-        <p className="mt-2 text-lg text-gray-600">
-          {results.length - missed.length} of {count(results.length, 'word')} right on the first
-          try.
-        </p>
-      )}
-      {missed.length > 0 && (
-        <>
-          <h2 className="mt-6 mb-1 font-semibold">Missed</h2>
-          <p className="font-word text-xl leading-relaxed">
-            {missed.map((r) => r.word).join(', ')}
-          </p>
-        </>
-      )}
-      <div className="mt-6 flex flex-wrap gap-2">
-        {onMore && results.length > 0 && (
-          <Button autoFocus onClick={onMore}>
-            Study {results.length} more
-          </Button>
-        )}
-        <Button
-          autoFocus={!onMore}
-          variant={onMore ? 'secondary' : 'primary'}
-          onClick={onLeave}
+    <SessionFrame
+      ref={screen}
+      progress={progress}
+      status={question ? `${queue.length} left` : ''}
+      onLeave={onLeave}
+    >
+      {!question ? (
+        <Summary results={[...results.values()]} onLeave={onLeave} onMore={onMore} />
+      ) : (
+        <QuestionView
+          key={question.id}
+          question={question}
+          choice={choice}
+          rightChoice={feedback?.right_choice ?? undefined}
+          pending={answer.isPending}
+          nearMiss={answer.data?.result === 'near_miss' ? answer.data.message : undefined}
+          error={answer.error?.message}
+          onAnswer={submit}
         >
-          {onMore ? 'Done' : 'Back to today'}
-        </Button>
-      </div>
-    </Card>
+          {feedback && (
+            <FeedbackView
+              feedback={feedback}
+              mode={question.mode}
+              onNext={next}
+              onOverridden={overridden}
+            />
+          )}
+        </QuestionView>
+      )}
+    </SessionFrame>
   )
 }

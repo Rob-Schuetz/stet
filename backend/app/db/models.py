@@ -90,6 +90,9 @@ class Sense(Base):
     examples: Mapped[list[dict[str, str]]] = mapped_column(JSONB, default=list)
     origin: Mapped[str] = mapped_column(String)
     deck_id: Mapped[int | None] = mapped_column(ForeignKey("deck.id"))
+    # Set once the seed loader has offered its generated sentence, so that a
+    # sentence you delete doesn't come back.
+    sentence_offered: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     term: Mapped[Term] = relationship(back_populates="senses")
 
@@ -168,6 +171,10 @@ class Question(Base):
     # Multiple choice: [{"text": "...", "term_id": 1}]. The right one has this
     # question's term_id.
     options: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    # Typed questions: the example sentence with the word blanked out, and the
+    # form of the word that fills the blank.
+    sentence: Mapped[str | None] = mapped_column(Text)
+    sentence_form: Mapped[str | None] = mapped_column(String)
     hint_used: Mapped[bool] = mapped_column(Boolean, default=False)
     source: Mapped[str] = mapped_column(String, default="today", server_default="today")
     log_id: Mapped[int | None] = mapped_column(ForeignKey("review_log.id"))

@@ -2,7 +2,8 @@
 
 Runs at every start and only adds what is missing. A word that is already in
 the database is skipped whole, so edits, schedules and answers are never
-touched, even when the word files change.
+touched, even when the word files change. The one addition to existing words is
+a generated example sentence, offered once to each meaning that has none.
 
     python -m app.seeding.seed
 """
@@ -32,6 +33,7 @@ class SeedResult:
     terms: int = 0
     senses: int = 0
     cards: int = 0
+    generated_sentences: int = 0
     already_present: int = 0
     # Words in the file that were already added by hand. The hand-added one wins.
     skipped_added_by_hand: int = 0
@@ -44,6 +46,40 @@ def read_decks(seed_dir: Path) -> dict[str, str]:
         for row in csv.DictReader(f):
             decks.setdefault(row["deck"], row["deck_url"])
     return decks
+
+
+def read_generated_examples(seed_dir: Path) -> dict[str, dict[str, str]]:
+    """Word -> number of the meaning, counted from 1 -> sentence."""
+    return json.loads((seed_dir / "generated_examples.json").read_text(encoding="utf-8"))
+
+
+def _offer_sentences(session: Session, entries: list[dict], generated: dict) -> int:
+    """Add a generated sentence to each original meaning without one, once.
+
+    A meaning you reworded, or a word you renamed, is left as it is, because the
+    sentence may no longer fit.
+    """
+    originals = {
+        (entry["term"], position): sense["definition"]
+        for entry in entries
+        for position, sense in enumerate(entry["senses"], 1)
+    }
+    added = 0
+    senses = session.execute(
+        select(Sense, Term.seed_key, Term.word)
+        .join(Term)
+        .where(Sense.origin == "seed", ~Sense.sentence_offered)
+    )
+    for sense, seed_key, word in senses.all():
+        sentence = generated.get(seed_key, {}).get(str(sense.position))
+        unchanged = word == seed_key and sense.definition == originals.get(
+            (seed_key, sense.position)
+        )
+        if sentence and unchanged and not sense.examples:
+            sense.examples = [{"text": sentence, "origin": "generated"}]
+            added += 1
+        sense.sentence_offered = True
+    return added
 
 
 def seed_database(session: Session, seed_dir: Path | None = None) -> SeedResult:
@@ -103,6 +139,9 @@ def seed_database(session: Session, seed_dir: Path | None = None) -> SeedResult:
         result.senses += len(entry["senses"])
         result.cards += len(entry["sources"])
 
+    session.flush()
+    generated = read_generated_examples(seed_dir)
+    result.generated_sentences = _offer_sentences(session, entries, generated)
     session.commit()
     return result
 

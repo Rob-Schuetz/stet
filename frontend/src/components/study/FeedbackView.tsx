@@ -46,7 +46,7 @@ export function FeedbackView({
         >
           {right ? 'Right' : 'Not quite'}
         </p>
-        {mode === 'choose_meaning' ? (
+        {mode === 'choose_meaning' || mode === 'choose_synonym' ? (
           // The word is already at the top of the screen.
           <h2 className="sr-only">{term.word}</h2>
         ) : (

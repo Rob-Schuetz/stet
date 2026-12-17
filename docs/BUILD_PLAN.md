@@ -65,7 +65,7 @@ The Words screen has a quick add form that asks only for the word. Claude fills 
 - When the word already exists, say so and suggest skipping it. “Add anyway” overrides: the word moves to the front of the new-word queue and Claude adds any common meaning it lacks. A word already being studied keeps its schedule.
 - Never suggest or generate words.
 - If Claude does not recognize a word, save nothing and offer the correct spelling if there is one.
-- If the sentence is left blank, the word skips fill-in-the-sentence questions until one is added.
+- If a word has no sentence, the definition is shown alone when he types it.
 
 ## How it teaches
 
@@ -82,12 +82,13 @@ Three findings drive this design:
 | Mode | What you do | When it appears | Words it can cover |
 | --- | --- | --- | --- |
 | Multiple choice | Pick the meaning of a word, or the word for a meaning, from 4 options | New and weak words | 1,773 |
-| Fill in the sentence | Type the missing word in its example sentence | Medium words | 1,008 now, 1,772 with generated sentences |
-| Type the word | Read the definition and type the word | Medium and strong words | 1,773 |
+| Type the word | Read the definition and type the word. For all but strong words, the example sentence with the word blanked out is shown under the definition | Medium and strong words | 1,773 |
 | Matching | Pair n words with their meanings (4 to 10 pairs, default 6) | Warm-up and free practice | 1,773 |
-| Synonym pick | Choose the closest synonym | Strong words, for variety | 1,345 |
+| Synonym pick | Choose the closest synonyms, two per option where the word has two | Strong words, for variety | 1,321, leaving out synonyms that give the word away |
 
 Matching is for warm-up only. Each pair you solve makes the rest easier, so a correct match is weak evidence that you know the word.
+
+At Rob’s request, the definition always shows when he types a word, so fill in the sentence is part of “Type the word” and not a mode of its own.
 
 ### Question rules
 

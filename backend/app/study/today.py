@@ -1,5 +1,6 @@
 """Decide what to study."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -76,29 +77,37 @@ def plan_today(db: Session, moment: datetime) -> Plan:
     )
 
 
-def words_to_study(db: Session, count: int, deck_id: int | None = None) -> list[Term]:
+def words_to_study(
+    db: Session,
+    limit: int,
+    deck_id: int | None = None,
+    among: Collection[int] | None = None,
+    matching: bool = False,
+) -> list[Term]:
     """Words for the Study screen, from the whole list or one deck.
 
     Takes words that have never been answered first, at random, then the ones
-    answered longest ago. Session by session that covers every word.
+    answered longest ago. Session by session that covers every word. Pairing a
+    word in a matching game doesn't move it back in line for a real question.
     """
-    last = (
-        select(ReviewLog.term_id, func.max(ReviewLog.answered_at).label("answered"))
-        .group_by(ReviewLog.term_id)
-        .subquery()
-    )
+    last = select(ReviewLog.term_id, func.max(ReviewLog.answered_at).label("answered"))
+    if not matching:
+        last = last.where(ReviewLog.mode != "match")
+    last = last.group_by(ReviewLog.term_id).subquery()
     query = (
         select(Term)
         .outerjoin(last, last.c.term_id == Term.id)
         .options(joinedload(Term.schedule))
         .where(~Term.suspended)
         .order_by(last.c.answered.asc().nulls_first(), func.random())
-        .limit(count)
+        .limit(limit)
     )
     if deck_id is not None:
         query = query.where(
             Term.id.in_(select(TermDeck.term_id).where(TermDeck.deck_id == deck_id))
         )
+    if among is not None:
+        query = query.where(Term.id.in_(among))
     return list(db.scalars(query))
 
 

@@ -1,5 +1,6 @@
 """Today's counts, study sessions, answers, the quick sort and study settings."""
 
+import math
 import random
 import uuid
 from datetime import date, timedelta
@@ -15,7 +16,7 @@ from app.db.models import Question, ReviewLog, Schedule, Sense, StudySettings, T
 from app.routers.terms import StrictModel, TermOut, load_term, term_out
 from app.study import clock
 from app.study.grading import grade_typed
-from app.study.questions import Mode, ask_again, questions_for
+from app.study.questions import Mode, ask_again, can_ask, match_boards, questions_for
 from app.study.scheduling import clear_unchecked, rebuild_schedule, schedule_known_checks
 from app.study.today import (
     new_words_in_line,
@@ -88,6 +89,8 @@ class QuestionOut(BaseModel):
     prompt: str
     pos: str
     options: list[str]
+    # Typed questions: an example with the word blanked out, under the definition.
+    sentence: str | None
 
 
 class StudyIn(StrictModel):
@@ -96,10 +99,26 @@ class StudyIn(StrictModel):
     count: Annotated[int, Field(ge=1, le=5000)]
     # Leave out for every word.
     deck_id: int | None = None
+    # "mixed" goes by each word's strength, like the daily review.
+    mode: Literal["mixed", "match"] | Mode = "mixed"
+    # Matching: how many pairs to show at a time.
+    pairs: Annotated[int, Field(ge=4, le=10)] = 6
+
+
+class MatchWord(BaseModel):
+    id: uuid.UUID  # the question's id
+    word: str
+
+
+class MatchBoard(BaseModel):
+    words: list[MatchWord]
+    meanings: list[str]
 
 
 class SessionOut(BaseModel):
-    questions: list[QuestionOut]
+    questions: list[QuestionOut] = []
+    # Only for matching, which has boards instead of questions.
+    boards: list[MatchBoard] = []
 
 
 class HintOut(BaseModel):
@@ -114,6 +133,7 @@ def _question_out(question: Question, pos: str) -> QuestionOut:
         prompt=question.prompt,
         pos=pos,
         options=[option["text"] for option in question.options],
+        sentence=question.sentence,
     )
 
 
@@ -123,17 +143,29 @@ def start_session(study: StudyIn | None = None, db: Session = Depends(get_db)) -
 
     With no body, everything left to review today. Safe to call again: words
     already answered today are left out. With a count, that many words from the
-    whole list, whether or not they are due.
+    whole list, whether or not they are due. For matching, the count is rounded
+    up to fill the last board.
     """
     moment = clock.now()
     db.execute(delete(Question).where(Question.created_at < moment - KEEP_QUESTIONS))
-    if study:
-        terms = words_to_study(db, study.count, study.deck_id)
-    else:
+    bank = WordBank(db)
+    if study is None:
         plan = plan_today(db, moment)
         terms = plan.reviews + plan.new
-    random.shuffle(terms)
-    questions = questions_for(db, terms, "study" if study else "today")
+        random.shuffle(terms)
+        questions = questions_for(db, bank, terms)
+    elif study.mode == "match":
+        return _start_matching(db, bank, study)
+    else:
+        mode = None if study.mode == "mixed" else study.mode
+        able = [
+            entry.term_id
+            for entry in bank.entries.values()
+            if mode is None or any(can_ask(bank, entry, m, mode) for m in entry.meanings)
+        ]
+        terms = words_to_study(db, study.count, study.deck_id, among=able)
+        random.shuffle(terms)
+        questions = questions_for(db, bank, terms, "study", mode)
     pos = dict(
         db.execute(
             select(Sense.id, Sense.pos).where(Sense.id.in_([q.sense_id for q in questions]))
@@ -141,6 +173,24 @@ def start_session(study: StudyIn | None = None, db: Session = Depends(get_db)) -
     )
     db.commit()
     return SessionOut(questions=[_question_out(q, pos[q.sense_id]) for q in questions])
+
+
+def _start_matching(db: Session, bank: WordBank, study: StudyIn) -> SessionOut:
+    n_boards = math.ceil(study.count / study.pairs)
+    # Ask for spares, for words too close in meaning to share a board.
+    wanted = 2 * n_boards * study.pairs + 50
+    terms = words_to_study(db, wanted, study.deck_id, matching=True)
+    boards = match_boards(db, bank, terms, n_boards, study.pairs)
+    db.commit()
+    return SessionOut(
+        boards=[
+            MatchBoard(
+                words=[MatchWord(id=q.id, word=q.prompt) for q in board],
+                meanings=[option["text"] for option in board[0].options],
+            )
+            for board in boards
+        ]
+    )
 
 
 def _get_question(db: Session, question_id: uuid.UUID) -> Question:
@@ -160,6 +210,56 @@ def hint(question_id: uuid.UUID, db: Session = Depends(get_db)) -> HintOut:
     word = db.get_one(Term, question.term_id).word
     db.commit()
     return HintOut(first_letter=word[0], letters=sum(c.isalpha() for c in word))
+
+
+# --- Matching -------------------------------------------------------------
+
+
+class MatchIn(StrictModel):
+    question_id: uuid.UUID
+    # Position of the meaning on the board.
+    choice: Annotated[int, Field(ge=0)]
+    response_ms: Annotated[int, Field(ge=0)] | None = None
+
+
+class MatchOut(BaseModel):
+    correct: bool
+
+
+@router.post("/matches")
+def match(data: MatchIn, db: Session = Depends(get_db)) -> MatchOut:
+    """Check one pair. Only the first try for each word is recorded.
+
+    Matching never sets a schedule: each pair solved makes the rest easier, so a
+    right one proves little. A miss brings a word you are studying back tomorrow.
+    """
+    question = _get_question(db, data.question_id)
+    if question.mode != "match" or data.choice >= len(question.options):
+        raise HTTPException(422, "That isn’t on the board")
+    option = question.options[data.choice]
+    correct = option["term_id"] == question.term_id
+    if question.log_id is None:
+        log = ReviewLog(
+            term_id=question.term_id,
+            sense_id=question.sense_id,
+            mode=question.mode,
+            prompt=question.prompt,
+            answer=option["text"],
+            correct=correct,
+            rating=GOOD if correct else AGAIN,
+            response_ms=data.response_ms,
+            changed_schedule=False,
+            answered_at=clock.now(),
+            source=question.source,
+            confused_with_id=None if correct else option["term_id"],
+        )
+        db.add(log)
+        db.flush()
+        question.log_id = log.id
+        if not correct:
+            rebuild_schedule(db, load_term(db, question.term_id))
+    db.commit()
+    return MatchOut(correct=correct)
 
 
 # --- Answers --------------------------------------------------------------
@@ -210,9 +310,13 @@ def _feedback(
     other = None
     if log.confused_with_id:
         word = load_term(db, log.confused_with_id)
-        definitions = [s.definition for s in word.senses]
-        picked = log.answer if log.answer in definitions else definitions[0]
-        other = OtherWord(word=word.word, definition=picked)
+        picked = {log.answer, *log.answer.split(", ")}
+        sense = next(
+            (s for s in word.senses if s.definition in picked or picked & set(s.synonyms)),
+            word.senses[0],
+        )
+        name = log.answer if question.mode == "choose_synonym" else word.word
+        other = OtherWord(word=name, definition=sense.definition)
     right = [i for i, o in enumerate(question.options) if o["term_id"] == question.term_id]
     pos = next(s.pos for s in term.senses if s.id == question.sense_id)
     return Feedback(
@@ -251,6 +355,8 @@ def _counts_today(db: Session, term: Term) -> bool:
 @router.post("/answers")
 def answer(data: AnswerIn, db: Session = Depends(get_db)) -> Feedback | NearMiss:
     question = _get_question(db, data.question_id)
+    if question.mode == "match":
+        raise HTTPException(422, "Pairs are checked at /api/matches")
     if question.log_id:
         # Sent twice, perhaps over poor Wi-Fi. The first one stands.
         log = db.get_one(ReviewLog, question.log_id)
@@ -265,7 +371,7 @@ def answer(data: AnswerIn, db: Session = Depends(get_db)) -> Feedback | NearMiss
         given = clean(data.text or "")
         if given:
             bank = WordBank(db)
-            verdict, other = grade_typed(bank, question.term_id, given)
+            verdict, other = grade_typed(bank, question.term_id, given, question.sentence_form)
             if verdict == "near_miss":
                 return NearMiss(message=f"“{given}” fits, but it’s not the word. Try again.")
             correct = verdict in ("correct", "typo", "other_form")
@@ -425,12 +531,14 @@ class SettingsOut(BaseModel):
     new_words_per_day: int
     recall_target: float
     session_cap: int
+    pairs_per_match: int
 
 
 class SettingsPatch(StrictModel):
     new_words_per_day: Annotated[int, Field(ge=0, le=100)] | None = None
     recall_target: Annotated[float, Field(ge=0.7, le=0.97)] | None = None
     session_cap: Annotated[int, Field(ge=10, le=500)] | None = None
+    pairs_per_match: Annotated[int, Field(ge=4, le=10)] | None = None
 
 
 @router.get("/settings")

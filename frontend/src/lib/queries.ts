@@ -14,8 +14,8 @@ import type {
   Health,
   Hint,
   NearMiss,
-  Question,
   SenseInput,
+  Session,
   SortBatch,
   StudyRequest,
   StudySettings,
@@ -119,11 +119,18 @@ export function useToday() {
 export function useSession(request?: StudyRequest) {
   return useQuery({
     queryKey: ['session', request],
-    queryFn: () => api.post<{ questions: Question[] }>('/api/sessions', request),
+    queryFn: () => api.post<Session>('/api/sessions', request),
     staleTime: Infinity,
     gcTime: 0,
     refetchOnMount: 'always',
     refetchOnReconnect: false,
+  })
+}
+
+export function useMatch() {
+  return useMutation({
+    mutationFn: (pair: { question_id: string; choice: number; response_ms?: number }) =>
+      api.post<{ correct: boolean }>('/api/matches', pair),
   })
 }
 
@@ -179,8 +186,7 @@ export function useStudySettings() {
 export function useSaveSettings() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (patch: Partial<StudySettings>) =>
-      api.patch<StudySettings>('/api/settings', patch),
+    mutationFn: (patch: Partial<StudySettings>) => api.patch<StudySettings>('/api/settings', patch),
     onSuccess: (saved) => client.setQueryData(['settings'], saved),
   })
 }

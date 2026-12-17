@@ -12,9 +12,10 @@ import json
 import random
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from itertools import islice
 from pathlib import Path
 
 from sqlalchemy import select
@@ -71,6 +72,8 @@ class Meaning:
     sense_id: int
     pos: str
     definition: str
+    synonyms: tuple[str, ...] = ()
+    examples: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,9 +92,14 @@ class WordBank:
         self._near = _near_words(get_settings().seed_dir / "near_words.json")
         senses = defaultdict(list)
         for sense in db.execute(
-            select(Sense.term_id, Sense.id, Sense.pos, Sense.definition, Sense.synonyms).order_by(
-                Sense.term_id, Sense.position
-            )
+            select(
+                Sense.term_id,
+                Sense.id,
+                Sense.pos,
+                Sense.definition,
+                Sense.synonyms,
+                Sense.examples,
+            ).order_by(Sense.term_id, Sense.position)
         ):
             senses[sense.term_id].append(sense)
         self.entries = {}
@@ -105,11 +113,24 @@ class WordBank:
                 seed_key=term.seed_key,
                 synonyms=frozenset(word_key(s) for s in synonyms),
                 stems=meaning_stems(term.word, *synonyms, *(s.definition for s in own)),
-                meanings=tuple(Meaning(s.id, s.pos, s.definition) for s in own),
+                meanings=tuple(
+                    Meaning(
+                        sense_id=s.id,
+                        pos=s.pos,
+                        definition=s.definition,
+                        synonyms=tuple(s.synonyms),
+                        examples=tuple(e["text"] for e in s.examples),
+                    )
+                    for s in own
+                ),
             )
         self._decks = defaultdict(set)
         for term_id, deck_id in db.execute(select(TermDeck.term_id, TermDeck.deck_id)):
             self._decks[deck_id].add(term_id)
+
+    @cached_property
+    def by_key(self) -> dict[str, Entry]:
+        return {entry.key: entry for entry in self.entries.values()}
 
     @cached_property
     def _by_pos(self) -> dict[str, list[int]]:
@@ -139,28 +160,73 @@ class WordBank:
     def wrong_options(
         self, answer: Entry, pos: str, confused_with: Iterable[int] = ()
     ) -> list[tuple[Entry, Meaning]]:
-        """Pick words that are clearly wrong: first ones you have confused with
-        this word, then ones from the same deck, then any."""
+        return list(islice(self._candidates(answer, pos, confused_with), N_WRONG_OPTIONS))
+
+    def usable_synonyms(self, entry: Entry, meaning: Meaning) -> list[str]:
+        """Synonyms that don't give the word away, as "diabolic" does for "diabolical"."""
+        return [
+            synonym
+            for synonym in meaning.synonyms
+            if not any(gives_away(part, entry.word) for part in synonym.split())
+        ]
+
+    def synonym_options(
+        self, answer: Entry, meaning: Meaning, confused_with: Iterable[int] = ()
+    ) -> list[tuple[Entry, str]]:
+        """Options for "which is closest in meaning?", the right one first.
+
+        Each shows two synonyms where the word has two. One alone can be an odd
+        fit ("bilk" for "thwart"), but two make the meaning clear. The wrong ones
+        are synonyms of other words that could not pass for this one.
+        """
+
+        def label(synonyms: list[str], size: int) -> str:
+            return ", ".join(random.sample(synonyms, size))
+
+        right = self.usable_synonyms(answer, meaning)
+        size = min(2, len(right))
+        options = [(answer, label(right, size))]
+        for entry, other in self._candidates(answer, meaning.pos, confused_with):
+            unrelated = [
+                synonym
+                for synonym in self.usable_synonyms(entry, other)
+                if self._unrelated(synonym, answer)
+            ]
+            if len(unrelated) >= size:
+                options.append((entry, label(unrelated, size)))
+            if len(options) == 1 + N_WRONG_OPTIONS:
+                break
+        return options
+
+    def _unrelated(self, text: str, answer: Entry) -> bool:
+        listed = self.by_key.get(word_key(text))
+        return answer.stems.isdisjoint(meaning_stems(text)) and (
+            listed is None or self.clearly_different(answer, listed)
+        )
+
+    def _candidates(
+        self, answer: Entry, pos: str, confused_with: Iterable[int]
+    ) -> Iterator[tuple[Entry, Meaning]]:
+        """Words that are clearly wrong: first ones you have confused with this
+        word, then ones from the same deck, then any. Each is also clearly
+        different from the ones before it."""
         deck_mates = set().union(*(d for d in self._decks.values() if answer.term_id in d))
         same_pos = set(self._by_pos.get(pos, ()))
-        everyone = set(self.entries)
         # The last two only matter for rare parts of speech, such as prepositions.
         groups = [
             set(confused_with) & same_pos,
             deck_mates & same_pos,
             same_pos,
             set(self._by_pos.get("adverb", ())),
-            everyone,
+            set(self.entries),
         ]
-        chosen: list[tuple[Entry, Meaning]] = []
         seen: set[int] = set()
+        used_stems: set[str] = set()
         for group in groups:
             candidates = sorted(group - seen)
             random.shuffle(candidates)
+            seen |= group
             for term_id in candidates:
-                if len(chosen) == N_WRONG_OPTIONS:
-                    return chosen
-                seen.add(term_id)
                 entry = self.entries[term_id]
                 if not self.clearly_different(answer, entry):
                     continue
@@ -169,6 +235,6 @@ class WordBank:
                 fitting = [
                     m for m in fitting if hide_word(m.definition, entry.word) == m.definition
                 ]
-                if fitting and all(entry.stems.isdisjoint(e.stems) for e, _ in chosen):
-                    chosen.append((entry, random.choice(fitting)))
-        return chosen
+                if fitting and entry.stems.isdisjoint(used_stems):
+                    used_stems |= entry.stems
+                    yield entry, random.choice(fitting)

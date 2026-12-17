@@ -9,6 +9,7 @@ const TASKS = {
   choose_meaning: 'What does it mean?',
   choose_word: 'Which word is it?',
   type_word: 'Type the word',
+  choose_synonym: 'Which is closest in meaning?',
 }
 
 /** One question. Once answered, the feedback is passed in as children. */
@@ -41,7 +42,7 @@ export function QuestionView({
     if (!answered && !pending) onAnswer(given, Math.round(performance.now() - shownAt.current))
   }
 
-  const isWord = question.mode === 'choose_meaning'
+  const isWord = question.mode === 'choose_meaning' || question.mode === 'choose_synonym'
   return (
     <>
       <div className="py-4 sm:py-8">
@@ -56,6 +57,7 @@ export function QuestionView({
         <p className="mt-2 text-lg text-gray-600">
           <span className="font-word italic">{question.pos}</span>
         </p>
+        {question.sentence && !answered && <Sentence text={question.sentence} />}
       </div>
 
       {question.mode === 'type_word' ? (
@@ -78,6 +80,26 @@ export function QuestionView({
       )}
       {children}
     </>
+  )
+}
+
+/** An extra clue under the definition. */
+function Sentence({ text }: { text: string }) {
+  return (
+    <p className="mt-4 border-l-2 border-gray-300 pl-3 font-word text-lg leading-relaxed text-gray-700">
+      {text.split('____').map((part, i) => (
+        <span key={i}>
+          {i > 0 && (
+            <span
+              role="img"
+              aria-label="blank"
+              className="mx-0.5 inline-block w-20 border-b-2 border-gray-500"
+            />
+          )}
+          {part}
+        </span>
+      ))}
+    </p>
   )
 }
 
@@ -216,9 +238,7 @@ function TypedAnswer({
         }}
       />
       <div aria-live="polite">
-        {nearMiss && (
-          <p className="mt-3 rounded-md bg-amber-50 p-3 text-amber-900">{nearMiss}</p>
-        )}
+        {nearMiss && <p className="mt-3 rounded-md bg-amber-50 p-3 text-amber-900">{nearMiss}</p>}
         {hint.data && (
           <p className="mt-3 text-gray-700">
             It starts with “{hint.data.first_letter}” and has {count(hint.data.letters, 'letter')}.

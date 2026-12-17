@@ -72,7 +72,7 @@ def test_search_treats_wildcards_as_text(client, q):
 def test_filters(client):
     deck = client.get("/api/decks").json()[0]
     assert search(client, deck=deck["id"])["total"] == 50
-    assert search(client, show="no_example")["total"] == 764
+    assert search(client, show="no_example")["total"] == 0
     assert search(client, show="added")["total"] == 0
     assert search(client, show="suspended")["total"] == 0
     adverbs = search(client, pos="adverb", limit=200)
@@ -149,7 +149,7 @@ def test_add_a_meaning_to_an_existing_word(client):
 
 def test_editing_a_sentence_relabels_only_that_sentence(client):
     modicum = find(client, "modicum")
-    sense = next(s for s in modicum["senses"] if s["examples"])
+    sense = next(s for s in modicum["senses"] if s["examples"][0]["origin"] == "original")
     original = sense["examples"][0]["text"]
     body = {"id": sense["id"], "pos": "noun", "definition": sense["definition"]}
     term = client.patch(
@@ -164,6 +164,7 @@ def test_saving_without_changes_is_not_an_edit(client):
     libel = find(client, "libel")
     sense = libel["senses"][0]
     same = {k: sense[k] for k in ("id", "pos", "definition", "synonyms", "antonyms")}
+    same["examples"] = [e["text"] for e in sense["examples"]]
     url = f"/api/terms/{libel['id']}"
     assert client.patch(url, json={"word": "libel", "senses": [same]}).json()["edited_at"] is None
     suspended = client.patch(url, json={"suspended": True}).json()

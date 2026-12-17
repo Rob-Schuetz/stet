@@ -1,6 +1,7 @@
 """Decide when two words are forms of each other."""
 
 import re
+from dataclasses import dataclass
 
 from app.textnorm import word_key
 
@@ -98,3 +99,47 @@ def one_typo_apart(a: str, b: str) -> bool:
         return swapped or a[i + 1 :] == b[i + 1 :]
     short, long = sorted((a, b), key=len)
     return short[i:] == long[i + 1 :]
+
+
+# Notes that ended up at the end of a few example sentences in the source decks.
+_STRAY_NOTE = re.compile(
+    r"\s+(?:This word has other definitions|(?:noun|verb|adjective|adverb):).*$"
+)
+
+
+@dataclass(frozen=True)
+class BlankedSentence:
+    text: str
+    # The word as the sentence uses it, such as "thriftily" for "thrifty".
+    form: str
+
+
+def blank_sentence(sentence: str, word: str) -> BlankedSentence | None:
+    """Blank out a word in its example sentence, whatever form it takes there.
+
+    None when the sentence doesn't use the word.
+    """
+    sentence = _STRAY_NOTE.sub("", sentence)
+    exact = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.IGNORECASE)
+    if match := exact.search(sentence):
+        form = match[0]
+    else:
+        tokens = _TOKEN.findall(sentence)
+        forms = [t for t in tokens if is_inflection(t, word)]
+        related = [t for t in tokens if gives_away(t, word)]
+        if forms:
+            form = forms[0]
+        elif related:
+            form = max(related, key=lambda t: _shared_start(word_key(t), word_key(word)))
+        else:
+            return None
+
+    def hide(match: re.Match[str]) -> str:
+        token, key = match[0], word_key(match[0])
+        if key == word_key(form) or is_inflection(token, word):
+            return BLANK
+        # "under" isn't a clue to "underscore", but "imitate" is one to "inimitable".
+        part_of_word = word_key(word).startswith(key) or word_key(word).endswith(key)
+        return BLANK if gives_away(token, word) and not part_of_word else token
+
+    return BlankedSentence(text=_TOKEN.sub(hide, exact.sub(BLANK, sentence)), form=form)

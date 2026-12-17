@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from itertools import combinations
 
 import pytest
 from sqlalchemy import func, select, update
@@ -7,6 +8,8 @@ from sqlalchemy.exc import DBAPIError
 from app.db.models import Question, ReviewLog, Schedule, Term
 from app.study import clock
 from app.study.scheduling import rebuild_schedule
+from app.study.wordbank import WordBank
+from app.textnorm import word_key
 
 NOON = datetime(2026, 12, 17, 20, tzinfo=UTC)  # noon in Los Angeles
 
@@ -112,7 +115,7 @@ def test_a_review_at_11pm_counts_for_that_day(client, db, at):
 def test_the_browser_never_gets_the_answer(client, db):
     give_schedule(db, seed_words(db, 3), clock.day_start(date(2026, 12, 17)))
     for question in session(client):
-        assert set(question) == {"id", "mode", "prompt", "pos", "options"}
+        assert set(question) == {"id", "mode", "prompt", "pos", "options", "sentence"}
         assert all(isinstance(option, str) for option in question["options"])
 
 
@@ -353,6 +356,107 @@ def test_study_can_check_a_known_word_early(client, db):
     assert find_term(client, term_id)["strength"] == "medium"
 
 
+@pytest.mark.parametrize("mode", ["choose_meaning", "choose_word", "type_word", "choose_synonym"])
+def test_study_can_ask_one_kind_of_question(client, db, mode):
+    questions = study(client, count=30, mode=mode)
+    assert len(questions) == 30
+    assert {q["mode"] for q in questions} == {mode}
+    assert all(bool(q["sentence"]) == (mode == "type_word") for q in questions)
+    missed = answer(client, questions[0], right=False, db=db)
+    assert missed["again"]["mode"] == mode
+    if mode != "type_word":
+        assert missed["confused_with"]["definition"]
+
+
+def test_synonym_questions_cover_every_word_that_has_one(client, db):
+    assert len(study(client, count=5000, mode="choose_synonym")) > 1300
+
+
+# --- Matching -------------------------------------------------------------
+
+
+def boards(client, **body):
+    response = client.post("/api/sessions", json={"mode": "match", **body})
+    assert response.status_code == 200, response.text
+    return response.json()["boards"]
+
+
+def right_choice(db, word):
+    question = db.get(Question, word["id"], populate_existing=True)
+    return [o["term_id"] for o in question.options].index(question.term_id)
+
+
+def pair(client, word, choice):
+    body = {"question_id": word["id"], "choice": choice}
+    return client.post("/api/matches", json=body).json()["correct"]
+
+
+@pytest.mark.parametrize("pairs", [4, 6, 10])
+def test_matching_boards(client, db, pairs):
+    """Full boards, where each meaning fits exactly one word."""
+    found = boards(client, count=40, pairs=pairs)
+    assert [len(b["words"]) for b in found] == [pairs] * -(-40 // pairs)
+    words = [w["word"] for b in found for w in b["words"]]
+    assert len(set(words)) == len(words)
+    bank = WordBank(db)
+    for board in found:
+        assert len(board["meanings"]) == pairs
+        assert set(board["words"][0]) == {"id", "word"}
+        assert sorted(right_choice(db, w) for w in board["words"]) == list(range(pairs))
+        entries = [bank.by_key[word_key(w["word"])] for w in board["words"]]
+        assert all(bank.clearly_different(a, b) for a, b in combinations(entries, 2))
+
+
+def test_matching_the_whole_list_or_a_small_deck(client, db):
+    assert sum(len(b["words"]) for b in boards(client, count=1773, pairs=10)) > 1700
+    deck = next(d for d in client.get("/api/decks").json() if d["words"] == 34)
+    found = boards(client, count=34, deck_id=deck["id"])
+    assert 24 <= sum(len(b["words"]) for b in found) <= 34
+    too_many = {"count": 5, "mode": "match", "pairs": 11}
+    assert client.post("/api/sessions", json=too_many).status_code == 422
+
+
+def test_matching_records_the_first_try_and_never_sets_a_schedule(client, db):
+    (board,) = boards(client, count=6)
+    first, second, *_ = board["words"]
+    right = right_choice(db, first)
+    assert not pair(client, first, (right + 1) % 6)
+    assert pair(client, first, right)
+    assert pair(client, second, right_choice(db, second))
+    logs = db.scalars(select(ReviewLog).order_by(ReviewLog.id)).all()
+    assert [(log.mode, log.correct, log.changed_schedule) for log in logs] == [
+        ("match", False, False), ("match", True, False),
+    ]  # fmt: skip
+    assert db.scalar(select(func.count()).select_from(Schedule)) == 0
+    assert today(client)["new"] == 10
+
+
+def test_a_matching_miss_brings_a_studied_word_back_tomorrow(client, db, not_due):
+    term_id, _, due = not_due
+    others = ("snafu", "stodgy", "ballast")
+    db.execute(update(Term).where(Term.word.in_(others)).values(suspended=False))
+    db.commit()
+
+    def find_libel():
+        (board,) = boards(client, count=4, pairs=4)
+        return next(w for w in board["words"] if w["word"] == "libel")
+
+    word = find_libel()
+    assert pair(client, word, right_choice(db, word))
+    assert find_term(client, term_id)["due"] == due
+    word = find_libel()
+    assert not pair(client, word, (right_choice(db, word) + 1) % 4)
+    assert find_term(client, term_id)["due"].startswith("2026-12-18")
+
+
+def test_pairs_and_answers_use_their_own_endpoints(client, db):
+    (board,) = boards(client, count=4, pairs=4)
+    body = {"question_id": board["words"][0]["id"], "choice": 0}
+    assert client.post("/api/answers", json=body).status_code == 422
+    body = {"question_id": study(client, count=1)[0]["id"], "choice": 0}
+    assert client.post("/api/matches", json=body).status_code == 422
+
+
 # --- Typed answers --------------------------------------------------------
 
 
@@ -385,6 +489,21 @@ def test_a_typo_that_spells_another_word_on_the_list_is_wrong(client, db):
     feedback = answer(client, typed_question(client, db, "contend"), text="content")
     assert feedback["result"] == "wrong"
     assert feedback["confused_with"]["word"] == "content"
+
+
+def test_the_form_in_the_sentence_is_as_right_as_the_word(client, db):
+    question = typed_question(client, db, "thrifty")
+    assert question["prompt"] == "spending money wisely"
+    assert question["sentence"].startswith("He was economical, spending his money ____ and on")
+    assert answer(client, question, text="thriftily")["result"] == "correct"
+    assert db.scalar(select(ReviewLog)).rating == 3
+
+
+def test_strong_words_are_typed_from_the_definition_alone(client, db):
+    give_schedule(db, ["thrifty"], clock.day_start(date(2026, 12, 17)), stability=60)
+    only(db, db.scalar(select(Term).where(Term.word == "thrifty")))
+    (question,) = study(client, count=1, mode="type_word")
+    assert (question["prompt"], question["sentence"]) == ("spending money wisely", None)
 
 
 @pytest.mark.parametrize("typed", ["calumny", "Aspersion", "slander"])
@@ -555,11 +674,11 @@ def test_adding_a_known_word_again_means_learning_it(client, db):
 
 def test_settings(client):
     assert client.get("/api/settings").json() == {
-        "new_words_per_day": 10, "recall_target": 0.9, "session_cap": 100,
+        "new_words_per_day": 10, "recall_target": 0.9, "session_cap": 100, "pairs_per_match": 6,
     }  # fmt: skip
     assert client.patch("/api/settings", json={"new_words_per_day": 20}).status_code == 200
     assert today(client)["new"] == 20
-    for bad in ({"recall_target": 1}, {"session_cap": 0}, {"new_words_per_day": -1}, {"x": 1}):
+    for bad in ({"recall_target": 1}, {"session_cap": 0}, {"pairs_per_match": 3}, {"x": 1}):
         assert client.patch("/api/settings", json=bad).status_code == 422
 
 
@@ -577,6 +696,7 @@ def test_a_phase_1_database_is_upgraded(client, db):
         ALTER TABLE term DROP queued_at, DROP triage, DROP triaged_at;
         ALTER TABLE review_log DROP hint_used, DROP confused_with_id, DROP overrides_id,
             DROP source;
+        ALTER TABLE sense DROP sentence_offered;
         """
     )
     db.commit()

@@ -4,12 +4,14 @@ A private vocabulary trainer that runs on your own computer. Stet quizzes you on
 
 *Stet* is the proofreader's mark for "let it stand".
 
-> **Status:** phases 1 and 2 of 4 are built. Stet is ready for daily study. More question types and free practice come in phase 3.
+> **Status:** phases 1 to 3 of 4 are built. Phase 4 adds a progress screen and automatic backups.
 
 ## What works now
 
 - **Daily review:** the words that are due plus a few new ones, with a question type that gets harder as a word gets stronger
-- **Study:** pick a number and study that many words from your whole list, or from one deck
+- **Study:** pick a number and study that many words from your whole list, or from one deck, with a mix of question types or just one
+- **Matching:** pair words with their meanings, 4 to 10 at a time
+- **Example sentences:** every word has one. The 764 words that came without one got a sentence written by Claude, labeled "generated"
 - **Quick sort:** mark the words you already know, 50 at a time
 - **Words:** search and filter 1,773 words, with meanings, synonyms and example sentences
 - **Quick add:** type a word and Claude fills in the rest, or fill it in yourself
@@ -18,7 +20,6 @@ A private vocabulary trainer that runs on your own computer. Stet quizzes you on
 
 ## What comes next
 
-- **More question types:** fill in the sentence, matching and synonyms (phase 3)
 - **Progress:** words by strength, recall rate, upcoming workload and automatic backups (phase 4)
 
 ## Running it
@@ -58,14 +59,15 @@ The Mac must be awake. There is no login, so anyone on your Wi-Fi can open the a
 | --- | --- |
 | New | Pick its meaning from four |
 | Weak: likely to be remembered for under 7 days | Pick its meaning, or pick the word for a meaning |
-| Medium: 7 to 30 days | Read the meaning and type the word |
-| Strong: over 30 days | Mostly typing |
+| Medium: 7 to 30 days | Read the meaning and type the word. An example sentence with the word blanked out helps |
+| Strong: over 30 days | Mostly typing from the meaning alone, sometimes picking its meaning or its synonyms |
 
 - **Schedule:** [FSRS](https://github.com/open-spaced-repetition/py-fsrs) picks each word's next review for when you're 90% likely to still remember it. A wrong answer brings the word back soon. A hint, a typo or another form of the word counts as hard, so it comes back sooner than a clean answer.
 - **One answer a day counts:** your first answer to a word each day sets its schedule. Missed words come back in the same session for practice.
 - **Study screen:** study as many words as you like, whenever you like. Words you haven't studied come first, then the ones you saw longest ago, so in time it covers every word. New and due words count just as in the daily review. For a word that isn't due yet, a right answer leaves its schedule alone and a miss brings it back the next day.
 - **Days start at 4 a.m. Pacific,** so studying past midnight counts for the day before.
 - **Daily limit:** at most 100 words a day in the daily review. Words from the Study screen don't count toward it. If more are due, the ones that have waited longest come first, the rest wait, and new words pause until you catch up.
+- **Matching** is a warm-up, because each pair you solve makes the rest easier. It never starts a new word or moves a review later. A miss on a word you're studying brings it back the next day.
 - **Near misses:** if you type a synonym, you get another try without penalty.
 - **"I was right"** corrects a grade and redoes the schedule.
 - **Quick sort:** a word you mark as known gets one typed check within two weeks. If you miss it, it starts over as a new word.
@@ -102,6 +104,8 @@ If you reach your plan's limit, adding a word shows Claude's message and you can
 | Review | `?` | Hint, when typing |
 | Review | `Enter` | Check, or continue |
 | Review | `R` | I was right |
+| Matching | `1` to `9`, `0` | Pick a word |
+| Matching | `A` to `J` | Pick a meaning |
 | Quick sort | `↑` `↓` `Space` | Move and tick |
 | Words | `/` | Search |
 | Words | `N` | Add a word |
@@ -165,12 +169,13 @@ The tests use a separate database called `stet_test`. They never touch your word
 | `vocabulary_terms.csv` | One row per original card, easy to open in a spreadsheet |
 | `terms.json` | One entry per unique word, which the app loads |
 | `all_terms_raw.csv` | Text as extracted from the printed decks |
+| `generated_examples.json` | The generated example sentences, by word and meaning |
 | `near_words.json` | Pairs of words too close in meaning to appear as options in the same question |
 | `build_near_words.py` | Makes `near_words.json` from [WordNet](https://wordnet.princeton.edu) (its license is in `WORDNET_LICENSE.txt`) |
 | `extract_terms.py` | Turns the printed deck PDFs into `all_terms_raw.csv` |
 | `build_seed.py` | Turns `all_terms_raw.csv` into the two files above |
 
-Every start adds any words that are missing from the database. It never changes a word that is already there, so your edits are safe.
+Every start adds any words that are missing from the database. It never changes a word that is already there, so your edits are safe. The one addition is a generated example sentence for a meaning that has none. It's offered once, so a sentence you delete stays deleted.
 
 To rebuild the word files:
 

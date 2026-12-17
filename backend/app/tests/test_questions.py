@@ -8,9 +8,17 @@ from app.config import WEAK_BELOW_DAYS
 from app.db.engine import get_session_factory
 from app.db.models import Schedule
 from app.seeding.seed import seed_database
-from app.study.questions import build_question, choose_mode
-from app.study.wordbank import Meaning, WordBank, meaning_stems
-from app.study.wordforms import BLANK, gives_away, hide_word, is_inflection, one_typo_apart
+from app.study.grading import grade_typed
+from app.study.questions import build_question, can_ask, choose_mode
+from app.study.wordbank import WordBank, meaning_stems
+from app.study.wordforms import (
+    BLANK,
+    blank_sentence,
+    gives_away,
+    hide_word,
+    is_inflection,
+    one_typo_apart,
+)
 from app.tests.conftest import empty_database
 from app.textnorm import word_key
 
@@ -55,16 +63,64 @@ def test_no_choice_question_has_two_right_answers(bank):
     assert checked == 1862 * 3
 
 
-@pytest.mark.parametrize("mode", ["choose_meaning", "choose_word", "type_word"])
+@pytest.mark.parametrize("mode", ["choose_meaning", "choose_word", "type_word", "choose_synonym"])
 def test_no_prompt_contains_its_answer(bank, mode):
     for entry, meaning in every_meaning(bank):
+        if not can_ask(bank, entry, meaning, mode):
+            continue
         question = build_question(bank, entry.term_id, meaning, mode)
         if mode == "choose_meaning":
             assert word_key(meaning.definition) not in word_key(question.prompt)
             continue
+        if mode == "choose_synonym":
+            right = next(o["text"] for o in question.options if o["term_id"] == entry.term_id)
+            assert not any(gives_away(part.strip(","), entry.word) for part in right.split())
+            continue
         assert question.prompt.strip(f"{BLANK} .,;"), entry.word
         for token in question.prompt.replace(BLANK, " ").split():
             assert not gives_away(token.strip(".,;:()'\"“”"), entry.word), (entry.word, token)
+
+
+def test_every_typed_question_has_its_definition_and_a_clean_sentence(bank):
+    for entry, meaning in every_meaning(bank):
+        question = build_question(bank, entry.term_id, meaning, "type_word")
+        assert question.prompt == hide_word(meaning.definition, entry.word)
+        assert BLANK in question.sentence, entry.word
+        for token in question.sentence.replace(BLANK, " ").split():
+            token = word_key(token.strip(".,;:!?()'\"“”"))
+            # "under" in a sentence about "underscore" isn't a clue.
+            if not (entry.key.startswith(token) or entry.key.endswith(token)):
+                assert not gives_away(token, entry.word), (entry.word, token)
+        # The form in the blank is right, and so is the word itself.
+        for typed in (question.sentence_form, entry.word):
+            verdict, _ = grade_typed(bank, entry.term_id, typed, question.sentence_form)
+            assert verdict == "correct", (entry.word, typed)
+
+
+def test_strong_words_get_the_definition_alone(bank):
+    entry = next(iter(bank.entries.values()))
+    question = build_question(
+        bank, entry.term_id, entry.meanings[0], "type_word", with_sentence=False
+    )
+    assert (question.prompt, question.sentence) == (entry.meanings[0].definition, None)
+
+
+def test_no_synonym_question_has_two_right_answers(bank):
+    random.seed(2)
+    words = set()
+    for entry, meaning in every_meaning(bank):
+        if not can_ask(bank, entry, meaning, "choose_synonym"):
+            continue
+        words.add(entry.term_id)
+        question = build_question(bank, entry.term_id, meaning, "choose_synonym")
+        texts = {o["term_id"]: o["text"] for o in question.options}
+        assert len(set(texts.values())) == 4, entry.word
+        assert set(texts.pop(entry.term_id).split(", ")) <= set(meaning.synonyms)
+        for other_id, text in texts.items():
+            assert {word_key(t) for t in text.split(", ")}.isdisjoint(entry.synonyms), entry.word
+            assert meaning_stems(text).isdisjoint(entry.stems), (entry.word, text)
+            assert bank.clearly_different(entry, bank.entries[other_id])
+    assert len(words) > 1300
 
 
 def test_definitions_that_name_their_word_are_not_among_meanings_to_choose(bank):
@@ -72,8 +128,9 @@ def test_definitions_that_name_their_word_are_not_among_meanings_to_choose(bank)
     for entry, meaning in every_meaning(bank):
         if hide_word(meaning.definition, entry.word) != meaning.definition:
             hidden += 1
-            assert choose_mode(None, entry.word, meaning) == "choose_word"
+            assert not can_ask(bank, entry, meaning, "choose_meaning")
     assert hidden >= 29
+    assert choose_mode(None, lambda mode: mode != "choose_meaning") == "choose_word"
 
 
 def test_exactly_one_option_is_right(bank):
@@ -94,16 +151,15 @@ def test_confused_words_come_first_unless_they_could_be_right(bank):
 
 
 def test_question_type_follows_strength():
-    meaning = Meaning(1, "noun", "a false statement in print")
-
-    def modes(stability):
+    def modes(stability, possible=lambda mode: True):
         schedule = Schedule(stability=stability)
-        return {choose_mode(schedule, "libel", meaning) for _ in range(200)}
+        return {choose_mode(schedule, possible) for _ in range(300)}
 
-    assert choose_mode(None, "libel", meaning) == "choose_meaning"
+    assert choose_mode(None) == "choose_meaning"
     assert modes(WEAK_BELOW_DAYS - 0.1) == {"choose_meaning", "choose_word"}
     assert modes(WEAK_BELOW_DAYS) == modes(30) == {"type_word"}
-    assert modes(31) == {"type_word", "choose_meaning"}
+    assert modes(31) == {"type_word", "choose_meaning", "choose_synonym"}
+    assert modes(31, lambda m: m != "choose_synonym") == {"type_word", "choose_meaning"}
 
 
 @pytest.mark.parametrize(
@@ -136,3 +192,23 @@ def test_typos_and_endings():
     ]
     assert all(is_inflection(a, b) and is_inflection(b, a) for a, b in pairs)
     assert not is_inflection("content", "contend")
+
+
+@pytest.mark.parametrize(
+    ("sentence", "word", "text", "form"),
+    [
+        ("He spent thriftily.", "thrifty", "He spent ____.", "thriftily"),
+        ("He was dogged by doubt.", "dog", "He was ____ by doubt.", "dogged"),
+        ("It was an ad hoc fix.", "ad hoc", "It was an ____ fix.", "ad hoc"),
+        ("Her joy waxed. This word has other definitions but", "wax", "Her joy ____.", "waxed"),
+        ("Anyone could imitate it, so it is not inimitable.", "inimitable",
+         "Anyone could ____ it, so it is not ____.", "inimitable"),
+    ],
+)  # fmt: skip
+def test_blanking_a_sentence(sentence, word, text, form):
+    blanked = blank_sentence(sentence, word)
+    assert (blanked.text, blanked.form) == (text, form)
+
+
+def test_a_sentence_without_the_word_is_not_used():
+    assert blank_sentence("Nothing to see here.", "libel") is None

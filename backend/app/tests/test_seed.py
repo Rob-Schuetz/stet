@@ -6,6 +6,9 @@ from sqlalchemy import func, select, text
 from app.config import get_settings
 from app.db.models import Base, Deck, ReviewLog, Schedule, Sense, StudySettings, Term, TermDeck
 from app.seeding.seed import SeedResult, seed_database
+from app.study.wordforms import BLANK, blank_sentence
+
+LOADED = SeedResult(decks=36, terms=1773, senses=1862, cards=1793, generated_sentences=788)
 
 
 def count(db, model):
@@ -22,7 +25,7 @@ def snapshot(db):
 
 
 def test_loads_every_word(empty_db):
-    assert seed_database(empty_db) == SeedResult(decks=36, terms=1773, senses=1862, cards=1793)
+    assert seed_database(empty_db) == LOADED
     assert count(empty_db, Term) == 1773
     assert count(empty_db, Sense) == 1862
     assert count(empty_db, TermDeck) == 1793
@@ -41,7 +44,7 @@ def test_database_matches_the_word_file(db):
                     "definition": s.definition,
                     "synonyms": s.synonyms,
                     "antonyms": s.antonyms,
-                    "examples": [e["text"] for e in s.examples],
+                    "examples": [e["text"] for e in s.examples if e["origin"] == "original"],
                     "deck": deck_names[s.deck_id],
                 }
                 for s in term.senses
@@ -56,10 +59,68 @@ def test_database_matches_the_word_file(db):
     assert stored == entries
 
 
-def test_every_deck_has_its_link_and_every_sentence_is_original(db):
+def test_every_deck_has_its_link(db):
     assert all(deck.source_url.startswith("https://") for deck in db.scalars(select(Deck)))
-    origins = {e["origin"] for s in db.scalars(select(Sense)) for e in s.examples}
-    assert origins == {"original"}
+
+
+def test_every_meaning_has_a_sentence_that_uses_the_word(db):
+    generated = 0
+    for sense in db.scalars(select(Sense)):
+        word = sense.term.word
+        assert sense.examples, word
+        for example in sense.examples:
+            blanked = blank_sentence(example["text"], word)
+            assert blanked, word
+            if example["origin"] == "generated":
+                generated += 1
+                assert blanked.text.count(BLANK) == 1, word
+                assert 12 <= len(example["text"].split()) <= 25, word
+    assert generated == 788
+
+
+def before_phase_3(db):
+    """Put the database back to how it was without generated sentences."""
+    for sense in db.scalars(select(Sense)):
+        sense.examples = [e for e in sense.examples if e["origin"] != "generated"]
+        sense.sentence_offered = False
+    db.commit()
+
+
+def find(client, word):
+    return client.get("/api/terms/lookup", params={"word": word}).json()["term"]
+
+
+def test_sentences_are_added_to_words_already_in_the_database(db, client):
+    before_phase_3(db)
+    libel, slander, snafu = (find(client, w) for w in ("libel", "slander", "snafu"))
+    own = {
+        "id": libel["senses"][0]["id"],
+        "pos": "noun",
+        "definition": libel["senses"][0]["definition"],
+        "examples": ["Mine."],
+    }
+    reworded = {"id": slander["senses"][0]["id"], "pos": "noun", "definition": "my wording"}
+    client.patch(f"/api/terms/{libel['id']}", json={"senses": [own]})
+    client.patch(f"/api/terms/{slander['id']}", json={"senses": [reworded]})
+    client.patch(f"/api/terms/{snafu['id']}", json={"word": "SNAFU"})
+
+    db.expire_all()
+    # All but the three that were edited.
+    assert seed_database(db).generated_sentences == 785
+    for word, texts in (("libel", ["Mine."]), ("slander", []), ("SNAFU", [])):
+        assert [e["text"] for e in find(client, word)["senses"][0]["examples"]] == texts
+    assert seed_database(db).generated_sentences == 0
+
+
+def test_a_deleted_sentence_stays_deleted(db, client):
+    libel = find(client, "libel")
+    sense = libel["senses"][0]
+    assert sense["examples"][0]["origin"] == "generated"
+    bare = {"id": sense["id"], "pos": "noun", "definition": sense["definition"]}
+    client.patch(f"/api/terms/{libel['id']}", json={"senses": [bare]})
+    db.expire_all()
+    seed_database(db)
+    assert find(client, "libel")["senses"][0]["examples"] == []
 
 
 def test_second_run_changes_nothing(db):

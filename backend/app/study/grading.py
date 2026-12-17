@@ -10,13 +10,19 @@ Verdict = Literal["correct", "typo", "other_form", "near_miss", "wrong"]
 MIN_LENGTH_FOR_TYPOS = 6
 
 
-def grade_typed(bank: WordBank, term_id: int, typed: str) -> tuple[Verdict, int | None]:
-    """The verdict, and the id of the other word that was typed, if there is one."""
+def grade_typed(
+    bank: WordBank, term_id: int, typed: str, sentence_form: str | None = None
+) -> tuple[Verdict, int | None]:
+    """The verdict, and the id of the other word that was typed, if there is one.
+
+    When the question came with a sentence, the form that fits its blank is as
+    right as the word itself.
+    """
     answer = bank.entries[term_id]
     key = word_key(typed)
-    if key == answer.key:
+    if key == answer.key or (sentence_form and key == word_key(sentence_form)):
         return "correct", None
-    other = next((e for e in bank.entries.values() if e.key == key), None)
+    other = bank.by_key.get(key)
     if other is None:
         # A slip is only forgiven when it doesn't spell another word on the list.
         if len(answer.key) >= MIN_LENGTH_FOR_TYPOS and one_typo_apart(key, answer.key):
