@@ -18,7 +18,8 @@ These are settled, so the build can start.
 
 | Topic | Decision | What it means for the build |
 | --- | --- | --- |
-| Adding vocabulary | Rob adds words as he finds them | The app never suggests or generates words |
+| Adding vocabulary | Rob types the word and Claude fills in everything else | The app never suggests or generates words. Claude writes the meanings, synonyms and example for a word Rob gives it |
+| How Claude is used | Through Rob’s $20 Claude plan, with the Opus model | Run the official Claude Code program with a token from `claude setup-token`. Never use an API key |
 | Daily pace through the existing decks | 10, which introduces every word in about 6 months | A setting, so the pace can change at any time |
 | Words without an example sentence (764) | Generate one example sentence for each | Written once during the build, saved in the repo and labeled as generated |
 | Main skill | Both: understand a word on sight and produce it from its meaning | Question types cover both directions |
@@ -59,11 +60,12 @@ Rules for the build:
 
 ### Words Rob adds later
 
-The Words screen has a quick add form with word, definition, part of speech, and optional synonyms and example sentence. Added words go into a deck called “My words” and to the front of the new-word queue.
+The Words screen has a quick add form that asks only for the word. Claude fills in the meanings, parts of speech, synonyms and an example sentence, all labeled as written by Claude and open to edits. Rob can also fill in the form by hand, which is the fallback when Claude is not connected or the plan’s limit is reached. Added words go into a deck called “My words” and to the front of the new-word queue.
 
 - Warn when the word already exists, and offer to add a sense instead.
 - Never suggest or generate words.
-- If the sentence is left blank, the word skips fill-in-the-sentence questions until one is added. A “Draft a sentence” button appears only when an AI key is set in `.env`. It is off by default.
+- If Claude does not recognize a word, save nothing and offer the correct spelling if there is one.
+- If the sentence is left blank, the word skips fill-in-the-sentence questions until one is added.
 
 ## How it teaches
 

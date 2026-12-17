@@ -1,0 +1,146 @@
+"""Database tables.
+
+Every time is stored in UTC. `origin` records who wrote something: "seed" for
+the word files, "generated" for Claude, "added" for anything typed in the app.
+"""
+
+from datetime import datetime
+
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {datetime: DateTime(timezone=True)}
+
+
+class Deck(Base):
+    __tablename__ = "deck"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String, unique=True)
+    source_url: Mapped[str | None] = mapped_column(String)
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class Term(Base):
+    __tablename__ = "term"
+    __table_args__ = (CheckConstraint("origin IN ('seed', 'added')", name="term_origin"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    word: Mapped[str] = mapped_column(String)
+    # Normalized word (app/textnorm.py). Stops the same word being added twice.
+    word_key: Mapped[str] = mapped_column(String, unique=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    origin: Mapped[str] = mapped_column(String)
+    # The word as it stands in terms.json. Never changes, so the seed loader
+    # still recognizes a word after it has been renamed in the app.
+    seed_key: Mapped[str | None] = mapped_column(String, unique=True)
+    seed_order: Mapped[int | None] = mapped_column(Integer)
+    suspended: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    edited_at: Mapped[datetime | None]
+
+    senses: Mapped[list["Sense"]] = relationship(
+        back_populates="term", order_by="Sense.position", cascade="all, delete-orphan"
+    )
+    decks: Mapped[list["TermDeck"]] = relationship(
+        back_populates="term", cascade="all, delete-orphan"
+    )
+    schedule: Mapped["Schedule | None"] = relationship(back_populates="term")
+
+
+class Sense(Base):
+    __tablename__ = "sense"
+    __table_args__ = (
+        UniqueConstraint("term_id", "position", name="sense_term_position"),
+        CheckConstraint("origin IN ('seed', 'generated', 'added')", name="sense_origin"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    term_id: Mapped[int] = mapped_column(ForeignKey("term.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    pos: Mapped[str] = mapped_column(String)
+    definition: Mapped[str] = mapped_column(Text)
+    synonyms: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    antonyms: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    # [{"text": "...", "origin": "original" | "generated" | "added"}]
+    examples: Mapped[list[dict[str, str]]] = mapped_column(JSONB, default=list)
+    origin: Mapped[str] = mapped_column(String)
+    deck_id: Mapped[int | None] = mapped_column(ForeignKey("deck.id"))
+
+    term: Mapped[Term] = relationship(back_populates="senses")
+
+
+class TermDeck(Base):
+    __tablename__ = "term_deck"
+
+    term_id: Mapped[int] = mapped_column(ForeignKey("term.id"), primary_key=True)
+    deck_id: Mapped[int] = mapped_column(ForeignKey("deck.id"), primary_key=True, index=True)
+    # Number of the original card. Empty for words added in the app.
+    card_no: Mapped[int | None] = mapped_column(Integer)
+
+    term: Mapped[Term] = relationship(back_populates="decks")
+    deck: Mapped[Deck] = relationship()
+
+
+class Schedule(Base):
+    """One FSRS schedule per word. No row means the word is still new."""
+
+    __tablename__ = "schedule"
+
+    term_id: Mapped[int] = mapped_column(ForeignKey("term.id"), primary_key=True)
+    state: Mapped[int] = mapped_column(SmallInteger)
+    step: Mapped[int | None] = mapped_column(SmallInteger)
+    stability: Mapped[float | None] = mapped_column(Float)
+    difficulty: Mapped[float | None] = mapped_column(Float)
+    due: Mapped[datetime] = mapped_column(index=True)
+    last_review: Mapped[datetime | None]
+
+    term: Mapped[Term] = relationship(back_populates="schedule")
+
+
+class ReviewLog(Base):
+    """Every answer ever given. Append-only: rows are never changed or deleted."""
+
+    __tablename__ = "review_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    term_id: Mapped[int] = mapped_column(ForeignKey("term.id"), index=True)
+    sense_id: Mapped[int | None] = mapped_column(ForeignKey("sense.id"))
+    mode: Mapped[str] = mapped_column(String)
+    prompt: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    correct: Mapped[bool] = mapped_column(Boolean)
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    response_ms: Mapped[int | None] = mapped_column(Integer)
+    changed_schedule: Mapped[bool] = mapped_column(Boolean)
+    answered_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+
+
+class StudySettings(Base):
+    """Study settings, held in a single row."""
+
+    __tablename__ = "settings"
+    __table_args__ = (CheckConstraint("id = 1", name="settings_single_row"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False, default=1)
+    new_words_per_day: Mapped[int] = mapped_column(Integer, default=10)
+    recall_target: Mapped[float] = mapped_column(Float, default=0.9)
+    session_cap: Mapped[int] = mapped_column(Integer, default=100)
+    pairs_per_match: Mapped[int] = mapped_column(Integer, default=6)

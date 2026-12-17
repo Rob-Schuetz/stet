@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+/* Dark mode is class-based: toggled by adding `.dark` to <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Words are set in a serif, as in a printed dictionary. The text sizes are
+   Tailwind's own, with a 16px base. */
+@theme {
+  --font-word: ui-serif, "New York", "Iowan Old Style", Charter, Georgia, serif;
+}
+
+/* Remap Tailwind color utilities to CSS variables so redefining the
+   variables under `.dark` flips the whole app. */
+@theme inline {
+  --color-white: var(--c-white);
+  --color-on-accent: #ffffff; /* text on filled buttons, in both themes */
+  --color-gray-50: var(--c-gray-50);
+  --color-gray-100: var(--c-gray-100);
+  --color-gray-200: var(--c-gray-200);
+  --color-gray-300: var(--c-gray-300);
+  --color-gray-400: var(--c-gray-400);
+  --color-gray-500: var(--c-gray-500);
+  --color-gray-600: var(--c-gray-600);
+  --color-gray-700: var(--c-gray-700);
+  --color-gray-800: var(--c-gray-800);
+  --color-gray-900: var(--c-gray-900);
+  --color-gray-950: var(--c-gray-950);
+  /* Blue is the accent: the whole ramp derives from --c-accent. */
+  --color-blue-50: var(--c-blue-50);   --color-blue-100: var(--c-blue-100);
+  --color-blue-200: var(--c-blue-200); --color-blue-300: var(--c-blue-300);
+  --color-blue-400: var(--c-blue-400); --color-blue-500: var(--c-blue-500);
+  --color-blue-600: var(--c-blue-600); --color-blue-700: var(--c-blue-700);
+  --color-blue-800: var(--c-blue-800); --color-blue-900: var(--c-blue-900);
+  --color-blue-950: var(--c-blue-950);
+  --color-red-50: var(--c-red-50);     --color-red-100: var(--c-red-100);
+  --color-red-200: var(--c-red-200);   --color-red-700: var(--c-red-700);
+  --color-red-800: var(--c-red-800);   --color-red-900: var(--c-red-900);
+  --color-green-50: var(--c-green-50); --color-green-100: var(--c-green-100);
+  --color-green-200: var(--c-green-200); --color-green-700: var(--c-green-700);
+  --color-green-800: var(--c-green-800); --color-green-900: var(--c-green-900);
+  --color-amber-50: var(--c-amber-50); --color-amber-100: var(--c-amber-100);
+  --color-amber-200: var(--c-amber-200); --color-amber-700: var(--c-amber-700);
+  --color-amber-800: var(--c-amber-800); --color-amber-900: var(--c-amber-900);
+}
+
+:root {
+  /* User-tunable accent (Settings menu). The blue ramp is mixed from it. */
+  --c-accent: #2563eb;
+
+  --c-app-bg: #eceef2;
+  --c-white: #ffffff;
+  --c-gray-50: #f4f6f9;
+  --c-gray-100: #eceef2;
+  --c-gray-200: #e5e7eb;
+  --c-gray-300: #d1d5db;
+  --c-gray-400: #9ca3af;
+  --c-gray-500: #6b7280;
+  --c-gray-600: #4b5563;
+  --c-gray-700: #374151;
+  --c-gray-800: #1f2937;
+  --c-gray-900: #111827;
+  --c-gray-950: #030712;
+
+  --c-blue-50:  color-mix(in oklab, var(--c-accent) 6%, white);
+  --c-blue-100: color-mix(in oklab, var(--c-accent) 12%, white);
+  --c-blue-200: color-mix(in oklab, var(--c-accent) 24%, white);
+  --c-blue-300: color-mix(in oklab, var(--c-accent) 42%, white);
+  --c-blue-400: color-mix(in oklab, var(--c-accent) 68%, white);
+  --c-blue-500: color-mix(in oklab, var(--c-accent) 88%, white);
+  --c-blue-600: var(--c-accent);
+  --c-blue-700: color-mix(in oklab, var(--c-accent) 85%, black);
+  --c-blue-800: color-mix(in oklab, var(--c-accent) 70%, black);
+  --c-blue-900: color-mix(in oklab, var(--c-accent) 58%, black);
+  --c-blue-950: color-mix(in oklab, var(--c-accent) 40%, black);
+
+  --c-red-50: #fef2f2;   --c-red-100: #fee2e2; --c-red-200: #fecaca;
+  --c-red-700: #b91c1c;  --c-red-800: #991b1b; --c-red-900: #7f1d1d;
+  --c-green-50: #f0fdf4; --c-green-100: #dcfce7; --c-green-200: #bbf7d0;
+  --c-green-700: #15803d; --c-green-800: #166534; --c-green-900: #14532d;
+  --c-amber-50: #fffbeb; --c-amber-100: #fef3c7; --c-amber-200: #fde68a;
+  --c-amber-700: #b45309; --c-amber-800: #92400e; --c-amber-900: #78350f;
+}
+
+.dark {
+  --c-app-bg: #0b0e14;
+  --c-white: #151a23;
+  --c-gray-50: #1a2029;
+  --c-gray-100: #1f2630;
+  --c-gray-200: #2a3341;
+  --c-gray-300: #3b4657;
+  --c-gray-400: #64748b;
+  --c-gray-500: #94a3b8;
+  --c-gray-600: #b6c2d3;
+  --c-gray-700: #cbd5e1;
+  --c-gray-800: #e2e8f0;
+  --c-gray-900: #f1f5f9;
+  --c-gray-950: #f8fafc;
+
+  --c-blue-50:  color-mix(in oklab, var(--c-accent) 16%, #151a23);
+  --c-blue-100: color-mix(in oklab, var(--c-accent) 26%, #151a23);
+  --c-blue-200: color-mix(in oklab, var(--c-accent) 38%, #151a23);
+  --c-blue-300: color-mix(in oklab, var(--c-accent) 52%, #151a23);
+  --c-blue-400: color-mix(in oklab, var(--c-accent) 70%, #151a23);
+  --c-blue-500: color-mix(in oklab, var(--c-accent) 88%, #151a23);
+  --c-blue-600: var(--c-accent);
+  --c-blue-700: color-mix(in oklab, var(--c-accent) 70%, white);
+  --c-blue-800: color-mix(in oklab, var(--c-accent) 55%, white);
+  --c-blue-900: color-mix(in oklab, var(--c-accent) 40%, white);
+  --c-blue-950: color-mix(in oklab, var(--c-accent) 25%, white);
+
+  --c-red-50: #2a1414;   --c-red-100: #3b1a1a; --c-red-200: #542222;
+  --c-red-700: #f87171;  --c-red-800: #fca5a5; --c-red-900: #fecaca;
+  --c-green-50: #10231a; --c-green-100: #143024; --c-green-200: #1c4432;
+  --c-green-700: #4ade80; --c-green-800: #86efac; --c-green-900: #bbf7d0;
+  --c-amber-50: #271d0a; --c-amber-100: #34270c; --c-amber-200: #4a370f;
+  --c-amber-700: #fbbf24; --c-amber-800: #fcd34d; --c-amber-900: #fde68a;
+}
+
+body {
+  background: var(--c-app-bg);
+  color: var(--c-gray-900);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--c-blue-500);
+  outline-offset: 2px;
+}
+
+/* The proofreader's stet mark: a row of dots under the word that stays. */
+.stet-mark {
+  background: radial-gradient(circle, currentColor 1.5px, transparent 1.9px) left bottom / 25% 5px
+    repeat-x;
+  padding-bottom: 0.3em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

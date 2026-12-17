@@ -1,0 +1,44 @@
+name: stet
+
+services:
+  db:
+    image: postgres:16
+    container_name: stet-postgres
+    # The port is not published: only the app container can reach the database.
+    environment:
+      POSTGRES_USER: stet
+      POSTGRES_PASSWORD: stet
+      POSTGRES_DB: stet
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stet -d stet"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build: .
+    container_name: stet-app
+    ports:
+      # Listens on every network interface, so phones on your Wi-Fi can connect.
+      - "${STET_PORT:-8090}:8080"
+    environment:
+      STET_DATABASE_URL: postgresql+psycopg2://stet:stet@db:5432/stet
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      STET_CLAUDE_MODEL: ${STET_CLAUDE_MODEL:-opus}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+    name: stet_pgdata

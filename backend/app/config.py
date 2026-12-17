@@ -1,0 +1,33 @@
+"""Configuration, read from environment variables. See .env.example."""
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+# Deck that collects the words added in the app.
+MY_WORDS_DECK = "My words"
+
+# A word's strength comes from its stability: the days until recall is expected
+# to fall to the target. These cutoffs are starting guesses.
+WEAK_BELOW_DAYS = 7
+STRONG_ABOVE_DAYS = 30
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.database_url: str = os.getenv(
+            "STET_DATABASE_URL", "postgresql+psycopg2://stet:stet@db:5432/stet"
+        )
+        self.seed_dir: Path = Path(os.getenv("STET_SEED_DIR", str(BACKEND_DIR / "seed_data")))
+
+        # Claude fills in the words you add. Without a token, you fill them in.
+        self.claude_token: str = os.getenv("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
+        self.claude_model: str = os.getenv("STET_CLAUDE_MODEL", "").strip() or "opus"
+        self.claude_bin: str = os.getenv("STET_CLAUDE_BIN", "claude")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
