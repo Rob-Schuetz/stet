@@ -4,6 +4,7 @@ Every time is stored in UTC. `origin` records who wrote something: "seed" for
 the word files, "generated" for Claude, "added" for anything typed in the app.
 """
 
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
@@ -53,6 +54,12 @@ class Term(Base):
     seed_key: Mapped[str | None] = mapped_column(String, unique=True)
     seed_order: Mapped[int | None] = mapped_column(Integer)
     suspended: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set when you add a word, which puts it ahead of the original decks in the
+    # line of new words. The latest goes first.
+    queued_at: Mapped[datetime | None]
+    # Your choice in the quick sort: "known", "learn" or not sorted yet.
+    triage: Mapped[str | None] = mapped_column(String)
+    triaged_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     edited_at: Mapped[datetime | None]
 
@@ -100,7 +107,11 @@ class TermDeck(Base):
 
 
 class Schedule(Base):
-    """One FSRS schedule per word. No row means the word is still new."""
+    """One FSRS schedule per word. No row means the word is still new.
+
+    Rebuilt from the review log after each answer (app/study/scheduling.py).
+    A word marked "know it" has a row with no last_review until it is checked.
+    """
 
     __tablename__ = "schedule"
 
@@ -116,7 +127,10 @@ class Schedule(Base):
 
 
 class ReviewLog(Base):
-    """Every answer ever given. Append-only: rows are never changed or deleted."""
+    """Every answer ever given. Append-only: a trigger refuses changes and deletes.
+
+    Correcting a grade adds a row that points at the answer it corrects.
+    """
 
     __tablename__ = "review_log"
 
@@ -127,10 +141,37 @@ class ReviewLog(Base):
     prompt: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text)
     correct: Mapped[bool] = mapped_column(Boolean)
+    # FSRS ratings: 1 Again, 2 Hard, 3 Good
     rating: Mapped[int | None] = mapped_column(SmallInteger)
     response_ms: Mapped[int | None] = mapped_column(Integer)
     changed_schedule: Mapped[bool] = mapped_column(Boolean)
+    # Where it was asked: "today" for the daily review, "study" for the Study screen.
+    source: Mapped[str] = mapped_column(String, default="today", server_default="today")
     answered_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+    hint_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The other word that was picked or typed by mistake, if any.
+    confused_with_id: Mapped[int | None] = mapped_column(ForeignKey("term.id"))
+    overrides_id: Mapped[int | None] = mapped_column(ForeignKey("review_log.id"), unique=True)
+
+
+class Question(Base):
+    """A question that was asked, kept on the server so the browser never holds
+    the answer. Deleted after a few days; the answers stay in the review log."""
+
+    __tablename__ = "question"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    term_id: Mapped[int] = mapped_column(ForeignKey("term.id"))
+    sense_id: Mapped[int] = mapped_column(ForeignKey("sense.id", ondelete="CASCADE"))
+    mode: Mapped[str] = mapped_column(String)
+    prompt: Mapped[str] = mapped_column(Text)
+    # Multiple choice: [{"text": "...", "term_id": 1}]. The right one has this
+    # question's term_id.
+    options: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    hint_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String, default="today", server_default="today")
+    log_id: Mapped[int | None] = mapped_column(ForeignKey("review_log.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
 class StudySettings(Base):

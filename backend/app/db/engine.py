@@ -36,11 +36,39 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+# Changes to tables that earlier versions created. create_all() only adds whole
+# tables. Each of these is safe to run again.
+_UPGRADES = """
+ALTER TABLE term ADD COLUMN IF NOT EXISTS queued_at TIMESTAMPTZ;
+ALTER TABLE term ADD COLUMN IF NOT EXISTS triage VARCHAR;
+ALTER TABLE term ADD COLUMN IF NOT EXISTS triaged_at TIMESTAMPTZ;
+UPDATE term SET queued_at = created_at WHERE origin = 'added' AND queued_at IS NULL;
+
+ALTER TABLE review_log ADD COLUMN IF NOT EXISTS hint_used BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE review_log ADD COLUMN IF NOT EXISTS confused_with_id INTEGER REFERENCES term (id);
+ALTER TABLE review_log ADD COLUMN IF NOT EXISTS overrides_id BIGINT UNIQUE
+    REFERENCES review_log (id);
+ALTER TABLE review_log ADD COLUMN IF NOT EXISTS source VARCHAR NOT NULL DEFAULT 'today';
+ALTER TABLE question ADD COLUMN IF NOT EXISTS source VARCHAR NOT NULL DEFAULT 'today';
+
+CREATE OR REPLACE FUNCTION refuse_review_log_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'review_log is append-only';
+END $$;
+CREATE OR REPLACE TRIGGER review_log_append_only
+    BEFORE UPDATE OR DELETE ON review_log
+    FOR EACH ROW EXECUTE FUNCTION refuse_review_log_change();
+"""
+
+
 def create_all_tables() -> None:
-    """Create any missing tables. Existing tables are left as they are."""
+    """Create missing tables and bring older ones up to date."""
     from app.db.models import Base
 
-    Base.metadata.create_all(get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(_UPGRADES)
 
 
 def dispose_engine() -> None:

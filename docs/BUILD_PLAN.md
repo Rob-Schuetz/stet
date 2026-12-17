@@ -62,7 +62,7 @@ Rules for the build:
 
 The Words screen has a quick add form that asks only for the word. Claude fills in the meanings, parts of speech, synonyms and an example sentence, all labeled as written by Claude and open to edits. Rob can also fill in the form by hand, which is the fallback when Claude is not connected or the plan’s limit is reached. Added words go into a deck called “My words” and to the front of the new-word queue.
 
-- Warn when the word already exists, and offer to add a sense instead.
+- When the word already exists, say so and suggest skipping it. “Add anyway” overrides: the word moves to the front of the new-word queue and Claude adds any common meaning it lacks. A word already being studied keeps its schedule.
 - Never suggest or generate words.
 - If Claude does not recognize a word, save nothing and offer the correct spelling if there is one.
 - If the sentence is left blank, the word skips fill-in-the-sentence questions until one is added.
@@ -107,6 +107,11 @@ Use FSRS through the MIT-licensed `fsrs` Python package (6.3.4 checked). On abou
 - Wrong = Again. Correct with a hint or typo = Hard. Correct = Good. Never assign Easy automatically.
 - Question type follows the word’s stability: under 7 days is multiple choice, 7 to 30 days is sentence or typed, and over 30 days is mostly typed. These cutoffs are starting guesses, so keep them in config.
 - Free practice and matching never push a due date later. A miss there brings the word back tomorrow.
+- On the Study screen, new and due words count as in the daily review. Words not yet due are practice. It does not use up the daily cap.
+- The Study screen picks words never answered first, at random, then the ones answered longest ago.
+- Only the first answer to a word each study day changes its schedule. Later answers that day are logged as practice.
+- A word marked “know it” starts with an assumed stability of 14 days. If it fails its first check, it starts over as a new word.
+- When more words are due than the cap allows, the ones due longest come first.
 - After missed days, cap the session at 100 answers, spread the backlog out and pause new words.
 
 **Expected workload:** at 10 new words a day, a simulation gives about 55 answers a day in the first month and about 120 a day near month six. It falls to about 40 a day by the end of the first year. At 20 new words a day, the peak is about 195. The simulation uses default FSRS settings and assumes you already know half the new words, so treat these as rough.
@@ -155,7 +160,7 @@ stet-postgres container -- words, schedules, every answer
 
 1. **Today:** words due, new words, streak and the review button.
 2. **Study:** one question at a time, then feedback.
-3. **Practice:** choose a mode, deck and number of words or pairs.
+3. **Study:** type a number of words, from the whole list or one deck, and study them in the same mode as the daily review. Built after phase 2 at Rob’s request. Phase 3 adds the choice of mode and matching.
 4. **Words:** search and filter, quick add, edit a word, export to CSV.
 5. **Progress:** words by strength, recall rate, upcoming workload and the words you miss most.
 
@@ -201,7 +206,7 @@ Build in four phases. The app is usable for daily study after phase 2. Finish an
    - FSRS scheduling, quick sort, multiple choice, typed answers, feedback, override and the Today screen.
    - Done when a full session works by keyboard and on a phone, and schedules survive a restart.
 3. **More modes**
-   - The 764 generated sentences, fill in the sentence, matching with n pairs, synonym pick and free practice.
+   - The 764 generated sentences, fill in the sentence, matching with n pairs, synonym pick and a choice of mode on the Study screen.
    - Done when matching works at 4, 6 and 10 pairs, and practice never pushes a due date later.
 4. **Progress and upkeep**
    - Progress screen, workload forecast, a daily database backup and a tested restore.

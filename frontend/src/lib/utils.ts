@@ -27,3 +27,9 @@ export function wordKey(word: string): string {
 export function count(n: number, noun: string): string {
   return `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`
 }
+
+/** "Dec 20" from either a date ("2026-12-20") or a moment. */
+export function shortDate(value: string): string {
+  const date = value.length === 10 ? new Date(`${value}T12:00`) : new Date(value)
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}

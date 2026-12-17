@@ -185,22 +185,22 @@ def test_only_added_meanings_can_be_removed(client, db):
 
     new = {"pos": "verb", "definition": "to defame in print"}
     added = client.patch(url, json={"senses": [new]}).json()["senses"][1]["id"]
+    assert len(client.patch(url, json={"remove_sense_ids": [added]}).json()["senses"]) == 1
+
+
+def test_a_meaning_with_answers_cannot_be_removed(client, db):
+    libel = find(client, "libel")
+    url = f"/api/terms/{libel['id']}"
+    new = {"pos": "verb", "definition": "to defame in print"}
+    added = client.patch(url, json={"senses": [new]}).json()["senses"][1]["id"]
     db.add(
         ReviewLog(
-            term_id=libel["id"],
-            sense_id=added,
-            mode="typed",
-            prompt="p",
-            answer="a",
-            correct=True,
-            changed_schedule=True,
+            term_id=libel["id"], sense_id=added, mode="type_word", prompt="p", answer="a",
+            correct=True, changed_schedule=True,
         )
-    )
+    )  # fmt: skip
     db.commit()
     assert client.patch(url, json={"remove_sense_ids": [added]}).status_code == 400
-    db.delete(db.scalar(select(ReviewLog)))
-    db.commit()
-    assert len(client.patch(url, json={"remove_sense_ids": [added]}).json()["senses"]) == 1
 
 
 def test_a_word_keeps_at_least_one_meaning(client):

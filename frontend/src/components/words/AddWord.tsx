@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { WordForm } from './WordForm'
 import { SenseList } from './SenseView'
 import { Button, ErrorNote, Field, Input, Modal, Spinner } from '@/components/shared/ui'
 import { ApiError } from '@/lib/api'
 import { useDebounced } from '@/lib/hooks'
-import { useAddMissingMeanings, useHealth, useLookup, type useAddTerm } from '@/lib/queries'
-import { wordKey } from '@/lib/utils'
+import { useAddAgain, useHealth, useLookup, type useAddTerm } from '@/lib/queries'
+import { count, wordKey } from '@/lib/utils'
 import type { Term } from '@/types'
 
 /** Add a word. You type it and Claude fills in the entry, or you do it by hand.
@@ -26,6 +26,7 @@ export function AddWord({
   const [dirty, setDirty] = useState(false)
   const claude = useHealth().data?.claude
   const added = add.data
+  const input = useRef<HTMLInputElement>(null)
   const lookup = useLookup(wordKey(useDebounced(word)))
 
   const refused = add.error instanceof ApiError ? add.error.detail : {}
@@ -41,6 +42,7 @@ export function AddWord({
     setWord('')
     setByHand(false)
     setDirty(false)
+    input.current?.focus()
   }
   const close = () => {
     if (!dirty || added || confirm('Close without saving this word?')) onClose()
@@ -95,11 +97,13 @@ export function AddWord({
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!existing) submit(word)
+          if (existing) startOver()
+          else submit(word)
         }}
       >
         <Field label="Word">
           <Input
+            ref={input}
             autoFocus
             required
             maxLength={80}
@@ -116,7 +120,13 @@ export function AddWord({
         </Field>
 
         {existing ? (
-          <AlreadyHere term={existing} claude={claude === true} onOpen={onOpen} />
+          <AlreadyHere
+            key={existing.id}
+            term={existing}
+            claude={claude === true}
+            onSkip={startOver}
+            onOpen={onOpen}
+          />
         ) : add.isPending ? (
           <div className="py-2">
             <Spinner label={`Claude is writing the entry for “${word.trim()}”…`} />
@@ -156,44 +166,72 @@ export function AddWord({
   )
 }
 
+/** The word is already here. Skipping is suggested, adding it anyway is possible. */
 function AlreadyHere({
   term,
   claude,
+  onSkip,
   onOpen,
 }: {
   term: Term
   claude: boolean
-  onOpen: (term: Term, edit?: boolean) => void
+  onSkip: () => void
+  onOpen: (term: Term) => void
 }) {
-  const missing = useAddMissingMeanings()
-  const shown = missing.data ?? term
-  const nothingAdded = missing.data && missing.data.senses.length === term.senses.length
+  const again = useAddAgain()
+  const studying = term.due !== null && term.strength !== 'unchecked'
+
+  if (again.data) {
+    const { term: updated, moved_to_front, meanings_added, problem } = again.data
+    return (
+      <div className="space-y-4">
+        <p className="rounded-md bg-green-50 p-3 text-green-900">
+          {moved_to_front
+            ? `“${updated.word}” is now first in line as a new word.`
+            : `You’re already studying “${updated.word}”, so its schedule stays the same.`}{' '}
+          {meanings_added > 0 && `Claude added ${count(meanings_added, 'meaning')}.`}
+          {!problem && !meanings_added && 'Claude found no meanings to add.'}
+        </p>
+        {problem && claude && <ErrorNote>No meanings were added. {problem}</ErrorNote>}
+        <SenseList term={updated} />
+        <div className="flex flex-wrap gap-2">
+          <Button autoFocus onClick={onSkip}>
+            Add another word
+          </Button>
+          <Button variant="secondary" onClick={() => onOpen(updated)}>
+            Open word
+          </Button>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="space-y-4">
-      <p className="rounded-md bg-amber-50 p-3 text-amber-900">
-        “{term.word}” is already in your words.
-      </p>
-      <SenseList term={shown} />
-      {missing.isPending && <Spinner label="Claude is checking for other meanings…" />}
-      {missing.error && <ErrorNote>{missing.error.message}</ErrorNote>}
-      {nothingAdded && (
-        <p className="text-gray-600">Claude found no other common meanings to add.</p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => onOpen(shown)}>Open word</Button>
-        {claude && !missing.data && (
-          <Button
-            variant="secondary"
-            disabled={missing.isPending}
-            onClick={() => missing.mutate(term.id)}
-          >
-            Have Claude add missing meanings
-          </Button>
-        )}
-        <Button variant="quiet" onClick={() => onOpen(shown, true)}>
-          Add a meaning myself
-        </Button>
+      <div className="rounded-md bg-amber-50 p-3 text-amber-900">
+        <p className="font-medium">“{term.word}” is already in your words.</p>
+        <p>You can skip it, unless you want it sooner or with more meanings.</p>
       </div>
+      <SenseList term={term} />
+      {again.error && <ErrorNote>{again.error.message}</ErrorNote>}
+      {again.isPending ? (
+        <Spinner label={claude ? 'Claude is checking for other meanings…' : 'Adding…'} />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit">Skip it</Button>
+          <Button variant="secondary" onClick={() => again.mutate(term.id)}>
+            Add anyway
+          </Button>
+          <Button variant="quiet" onClick={() => onOpen(term)}>
+            Open word
+          </Button>
+        </div>
+      )}
+      <p className="text-sm text-gray-600">
+        {studying
+          ? 'You’re already studying this word. “Add anyway” keeps its schedule'
+          : '“Add anyway” puts it first in line as a new word'}
+        {claude ? ' and has Claude add any common meaning it’s missing.' : '.'}
+      </p>
     </div>
   )
 }

@@ -4,10 +4,13 @@ A private vocabulary trainer that runs on your own computer. Stet quizzes you on
 
 *Stet* is the proofreader's mark for "let it stand".
 
-> **Status:** phase 1 of 4 is built. You can browse, search, add, edit and export words. Daily review comes in phase 2.
+> **Status:** phases 1 and 2 of 4 are built. Stet is ready for daily study. More question types and free practice come in phase 3.
 
 ## What works now
 
+- **Daily review:** the words that are due plus a few new ones, with a question type that gets harder as a word gets stronger
+- **Study:** pick a number and study that many words from your whole list, or from one deck
+- **Quick sort:** mark the words you already know, 50 at a time
 - **Words:** search and filter 1,773 words, with meanings, synonyms and example sentences
 - **Quick add:** type a word and Claude fills in the rest, or fill it in yourself
 - **Editing:** change any word, or suspend it to leave it out of reviews
@@ -15,10 +18,8 @@ A private vocabulary trainer that runs on your own computer. Stet quizzes you on
 
 ## What comes next
 
-- **Daily review:** picks the words that are due and adds a few new ones
-- **Several question types:** multiple choice, fill in the sentence, type the word, matching and synonyms
-- **Spaced repetition:** schedules every word with the FSRS algorithm
-- **Progress:** strength, recall rate and upcoming workload
+- **More question types:** fill in the sentence, matching and synonyms (phase 3)
+- **Progress:** words by strength, recall rate, upcoming workload and automatic backups (phase 4)
 
 ## Running it
 
@@ -51,6 +52,26 @@ If that doesn't load, run `ipconfig getifaddr en0` and use the address it prints
 
 The Mac must be awake. There is no login, so anyone on your Wi-Fi can open the app, edit words and use your Claude plan to add them.
 
+## How daily review works
+
+| A word's strength | What you're asked |
+| --- | --- |
+| New | Pick its meaning from four |
+| Weak: likely to be remembered for under 7 days | Pick its meaning, or pick the word for a meaning |
+| Medium: 7 to 30 days | Read the meaning and type the word |
+| Strong: over 30 days | Mostly typing |
+
+- **Schedule:** [FSRS](https://github.com/open-spaced-repetition/py-fsrs) picks each word's next review for when you're 90% likely to still remember it. A wrong answer brings the word back soon. A hint, a typo or another form of the word counts as hard, so it comes back sooner than a clean answer.
+- **One answer a day counts:** your first answer to a word each day sets its schedule. Missed words come back in the same session for practice.
+- **Study screen:** study as many words as you like, whenever you like. Words you haven't studied come first, then the ones you saw longest ago, so in time it covers every word. New and due words count just as in the daily review. For a word that isn't due yet, a right answer leaves its schedule alone and a miss brings it back the next day.
+- **Days start at 4 a.m. Pacific,** so studying past midnight counts for the day before.
+- **Daily limit:** at most 100 words a day in the daily review. Words from the Study screen don't count toward it. If more are due, the ones that have waited longest come first, the rest wait, and new words pause until you catch up.
+- **Near misses:** if you type a synonym, you get another try without penalty.
+- **"I was right"** corrects a grade and redoes the schedule.
+- **Quick sort:** a word you mark as known gets one typed check within two weeks. If you miss it, it starts over as a new word.
+
+New words come in the order of the original decks, after any you added yourself. Change the number of new words a day, the daily limit and the 90% target under **Settings**.
+
 ## Letting Claude fill in words
 
 When you add a word, Stet runs the official Claude Code program inside its container. It sends Claude the word, and Claude returns its meanings, parts of speech, synonyms and an example sentence for each. Everything Claude writes is labeled, and you can edit it.
@@ -64,20 +85,30 @@ It signs in with your own Claude plan (Pro or higher), so each word counts again
 
 Treat the token like a password. Git ignores `.env`, so the token won't be committed.
 
+If you add a word you already have, Stet suggests skipping it. **Add anyway** puts it first in line as a new word and has Claude add any common meaning it's missing.
+
 If you reach your plan's limit, adding a word shows Claude's message and you can fill it in yourself. To make sure you never pay more than the plan, keep usage credits turned off in Claude under **Settings > Usage**.
 
 `STET_CLAUDE_MODEL` is `opus`, which always means the latest Opus model.
 
 ## Keyboard shortcuts
 
-| Key | Action |
-| --- | --- |
-| `/` | Search |
-| `N` | Add a word |
-| `↑` `↓` | Open the previous or next word |
-| `E` | Edit the open word |
-| `⌘ Enter` | Save |
-| `Esc` | Close or cancel |
+| Where | Key | Action |
+| --- | --- | --- |
+| Today | `S` | Start the review |
+| Study | `Enter` | Start |
+| Review | `1` to `4` | Pick an option |
+| Review | `0`, or `⌘ Enter` when typing | I don't know |
+| Review | `?` | Hint, when typing |
+| Review | `Enter` | Check, or continue |
+| Review | `R` | I was right |
+| Quick sort | `↑` `↓` `Space` | Move and tick |
+| Words | `/` | Search |
+| Words | `N` | Add a word |
+| Words | `↑` `↓` | Open the previous or next word |
+| Words | `E` | Edit the open word |
+| Any form | `⌘ Enter` | Save |
+| Words | `Esc` | Close or cancel |
 
 ## Backup and restore
 
@@ -134,6 +165,8 @@ The tests use a separate database called `stet_test`. They never touch your word
 | `vocabulary_terms.csv` | One row per original card, easy to open in a spreadsheet |
 | `terms.json` | One entry per unique word, which the app loads |
 | `all_terms_raw.csv` | Text as extracted from the printed decks |
+| `near_words.json` | Pairs of words too close in meaning to appear as options in the same question |
+| `build_near_words.py` | Makes `near_words.json` from [WordNet](https://wordnet.princeton.edu) (its license is in `WORDNET_LICENSE.txt`) |
 | `extract_terms.py` | Turns the printed deck PDFs into `all_terms_raw.csv` |
 | `build_seed.py` | Turns `all_terms_raw.csv` into the two files above |
 

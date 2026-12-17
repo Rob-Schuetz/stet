@@ -41,14 +41,18 @@ from app.seeding.seed import seed_database  # noqa: E402
 _TABLES = ", ".join(table.name for table in Base.metadata.sorted_tables)
 
 
-@pytest.fixture
-def empty_db():
-    """A session on an empty database."""
+def empty_database() -> None:
     engine = get_engine()
     assert engine.url.database == TEST_DATABASE
     create_all_tables()
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {_TABLES} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+def empty_db():
+    """A session on an empty database."""
+    empty_database()
     with get_session_factory()() as session:
         yield session
 

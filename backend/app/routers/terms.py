@@ -15,6 +15,7 @@ from app.config import MY_WORDS_DECK
 from app.db.engine import get_db
 from app.db.models import Deck, ReviewLog, Sense, Term, TermDeck
 from app.strength import strength
+from app.study.scheduling import clear_unchecked
 from app.textnorm import clean, word_key
 
 router = APIRouter(tags=["terms"])
@@ -105,7 +106,9 @@ class TermOut(BaseModel):
     notes: str
     origin: Literal["seed", "added"]
     suspended: bool
-    strength: str
+    strength: Literal["new", "unchecked", "weak", "medium", "strong"]
+    # Start of the study day the word is due, in UTC.
+    due: datetime | None
     created_at: datetime
     edited_at: datetime | None
     senses: list[SenseOut]
@@ -121,7 +124,7 @@ class LookupOut(BaseModel):
     term: TermOut | None
 
 
-def _to_out(term: Term) -> TermOut:
+def term_out(term: Term) -> TermOut:
     links = sorted(term.decks, key=lambda link: link.deck.position)
     return TermOut(
         id=term.id,
@@ -130,6 +133,7 @@ def _to_out(term: Term) -> TermOut:
         origin=term.origin,
         suspended=term.suspended,
         strength=strength(term.schedule),
+        due=term.schedule.due if term.schedule else None,
         created_at=term.created_at,
         edited_at=term.edited_at,
         senses=[SenseOut.model_validate(s, from_attributes=True) for s in term.senses],
@@ -148,7 +152,7 @@ def _with_details(query: Select[tuple[Term]]) -> Select[tuple[Term]]:
     )
 
 
-def _get(db: Session, term_id: int) -> Term:
+def load_term(db: Session, term_id: int) -> Term:
     term = db.scalar(_with_details(select(Term)).where(Term.id == term_id))
     if term is None:
         raise HTTPException(404, "That word doesn't exist")
@@ -164,7 +168,7 @@ def _already_exists(term: Term) -> HTTPException:
         409,
         {
             "message": f"“{term.word}” is already in your words",
-            "term": _to_out(term).model_dump(mode="json"),
+            "term": term_out(term).model_dump(mode="json"),
         },
     )
 
@@ -210,9 +214,9 @@ def _drafted_senses(draft: claude.Draft, first_position: int) -> list[Sense]:
     return senses
 
 
-def _ask_claude(word: str, known_meanings: list[str] | None = None) -> claude.Draft:
+def _ask_claude(word: str) -> claude.Draft:
     try:
-        draft = claude.draft_entry(word, known_meanings)
+        draft = claude.draft_entry(word)
     except claude.ClaudeUnavailable as exc:
         raise HTTPException(503, {"message": str(exc)}) from exc
     if not draft.recognized:
@@ -287,7 +291,7 @@ def search_terms(
 
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     page = _with_details(query).order_by(*order).limit(limit).offset(offset)
-    return TermPage(total=total, items=[_to_out(term) for term in db.scalars(page)])
+    return TermPage(total=total, items=[term_out(term) for term in db.scalars(page)])
 
 
 # Declared before /terms/{term_id}, which would otherwise catch it.
@@ -297,12 +301,12 @@ def lookup_term(
 ) -> LookupOut:
     """The word if it is already here, ignoring case and accents."""
     term = _find(db, word)
-    return LookupOut(term=_to_out(term) if term else None)
+    return LookupOut(term=term_out(term) if term else None)
 
 
 @router.get("/terms/{term_id}")
 def get_term(term_id: int, db: Session = Depends(get_db)) -> TermOut:
-    return _to_out(_get(db, term_id))
+    return term_out(load_term(db, term_id))
 
 
 def _refuse_if_taken(db: Session, word: str, term_id: int | None = None) -> None:
@@ -327,6 +331,7 @@ def add_term(data: TermCreate, db: Session = Depends(get_db)) -> TermOut:
         word_key=word_key(data.word),
         notes=data.notes,
         origin="added",
+        queued_at=datetime.now(UTC),
         senses=senses,
     )
     try:
@@ -337,24 +342,57 @@ def add_term(data: TermCreate, db: Session = Depends(get_db)) -> TermOut:
         db.rollback()
         _refuse_if_taken(db, data.word)
         raise
-    return _to_out(_get(db, term.id))
+    return term_out(load_term(db, term.id))
 
 
-@router.post("/terms/{term_id}/meanings")
-def add_missing_meanings(term_id: int, db: Session = Depends(get_db)) -> TermOut:
-    """Have Claude add the common meanings a word doesn't have yet, if any."""
-    term = _get(db, term_id)
+class AddAgainOut(BaseModel):
+    term: TermOut
+    # Nothing to move when you are already studying the word.
+    moved_to_front: bool
+    meanings_added: int
+    problem: str | None
+
+
+@router.post("/terms/{term_id}/add-again")
+def add_again(term_id: int, db: Session = Depends(get_db)) -> AddAgainOut:
+    """ "Add anyway", for a word that is already here.
+
+    Moves it to the front of the new words, then has Claude add any common
+    meaning it lacks. Moving still counts when Claude can't answer.
+    """
+    term = load_term(db, term_id)
+    studying = term.schedule is not None and term.schedule.last_review is not None
+    if not studying:
+        clear_unchecked(db, term)  # adding it again means you don't know it
+        term.queued_at = datetime.now(UTC)
+    term.suspended = False
+    my_words = _my_words_deck(db)
+    if all(link.deck_id != my_words.id for link in term.decks):
+        term.decks.append(TermDeck(deck_id=my_words.id))
     word, known = term.word, [f"{s.pos}: {s.definition}" for s in term.senses]
-    db.rollback()
-    draft = _ask_claude(word, known)
+    db.commit()
 
-    term = _get(db, term_id)
-    senses = _drafted_senses(draft, max(s.position for s in term.senses) + 1)
-    if senses:
-        term.senses.extend(senses)
-        term.edited_at = datetime.now(UTC)
-        db.commit()
-    return _to_out(_get(db, term_id))
+    problem, added = None, 0
+    try:
+        draft = claude.draft_entry(word, known)
+    except claude.ClaudeUnavailable as exc:
+        problem = str(exc)
+    else:
+        db.expire_all()
+        term = load_term(db, term_id)
+        senses = _drafted_senses(draft, max(s.position for s in term.senses) + 1)
+        if senses:
+            added = len(senses)
+            term.senses.extend(senses)
+            term.edited_at = datetime.now(UTC)
+            db.commit()
+    db.expire_all()
+    return AddAgainOut(
+        term=term_out(load_term(db, term_id)),
+        moved_to_front=not studying,
+        meanings_added=added,
+        problem=problem,
+    )
 
 
 def _content(term: Term) -> tuple:
@@ -368,7 +406,7 @@ def _content(term: Term) -> tuple:
 
 @router.patch("/terms/{term_id}")
 def edit_term(term_id: int, data: TermPatch, db: Session = Depends(get_db)) -> TermOut:
-    term = _get(db, term_id)
+    term = load_term(db, term_id)
     before = _content(term)
     senses = {sense.id: sense for sense in term.senses}
 
@@ -412,4 +450,4 @@ def edit_term(term_id: int, data: TermPatch, db: Session = Depends(get_db)) -> T
             _refuse_if_taken(db, data.word, term_id)
         raise
     db.expire_all()
-    return _to_out(_get(db, term_id))
+    return term_out(load_term(db, term_id))

@@ -136,6 +136,19 @@ body {
   padding-bottom: 0.3em;
 }
 
+/* The same dots as a progress bar: they fill in as words are done. */
+.stet-progress {
+  --dots: radial-gradient(circle, black 3px, transparent 3.5px) left center / 14px 8px round no-repeat;
+  height: 8px;
+  background: linear-gradient(
+    to right,
+    var(--c-blue-600) var(--progress),
+    var(--c-gray-300) var(--progress)
+  );
+  -webkit-mask: var(--dots);
+  mask: var(--dots);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;

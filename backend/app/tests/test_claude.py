@@ -138,15 +138,26 @@ def test_a_sentence_that_misuses_the_word_is_dropped(client, fake_claude, exampl
     assert term["senses"][0]["examples"] == []
 
 
-def test_missing_meanings_are_added_after_the_existing_ones(client, fake_claude):
+def test_adding_a_word_again_moves_it_up_and_fills_in_meanings(client, fake_claude):
     libel = client.get("/api/terms/lookup", params={"word": "libel"}).json()["term"]
-    url = f"/api/terms/{libel['id']}/meanings"
-    term = client.post(url).json()
-    assert [s["origin"] for s in term["senses"]] == ["seed", "generated"]
+    url = f"/api/terms/{libel['id']}/add-again"
+    result = client.post(url).json()
+    assert (result["moved_to_front"], result["meanings_added"]) == (True, 1)
+    assert [s["origin"] for s in result["term"]["senses"]] == ["seed", "generated"]
+    assert [d["name"] for d in result["term"]["decks"]] == ["New Words I", "My words"]
     assert "defamation by written" in json.loads(fake_claude.call()["prompt"])["known_meanings"][0]
 
     fake_claude({**ENTRY, "senses": []})
-    assert client.post(url).json() == term
+    again = client.post(url).json()
+    assert (again["meanings_added"], again["problem"]) == (0, None)
+    assert again["term"]["senses"] == result["term"]["senses"]
+
+
+def test_adding_a_word_again_works_without_claude(client):
+    libel = client.get("/api/terms/lookup", params={"word": "libel"}).json()["term"]
+    result = client.post(f"/api/terms/{libel['id']}/add-again").json()
+    assert result["moved_to_front"]
+    assert "README" in result["problem"]
 
 
 def test_rewriting_a_generated_definition_makes_it_yours(client, fake_claude):

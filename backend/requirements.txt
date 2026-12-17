@@ -3,6 +3,8 @@ uvicorn[standard]>=0.32
 pydantic>=2.9,<3
 sqlalchemy>=2.0,<3
 psycopg2-binary>=2.9
+fsrs==6.3.4
+tzdata
 
 # Tests
 pytest>=8.0

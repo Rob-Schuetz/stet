@@ -5,6 +5,7 @@ import { WordForm } from './WordForm'
 import { Button, ErrorNote, IconButton, Kbd, Pill, Spinner } from '@/components/shared/ui'
 import { useShortcuts } from '@/lib/hooks'
 import { useDecks, useEditTerm, useTerm } from '@/lib/queries'
+import { shortDate } from '@/lib/utils'
 import type { Term } from '@/types'
 
 /** One word in full. A side panel on a wide screen, a page of its own on a phone. */
@@ -87,6 +88,7 @@ function ReadWord({ term, onEdit }: { term: Term; onEdit: () => void }) {
             <Pill tone="amber">suspended</Pill> Left out of reviews
           </div>
         )}
+        {!term.suspended && <p className="mt-1 text-sm text-gray-600">{studyStatus(term)}</p>}
       </div>
       <SenseList term={term} />
       {term.notes && <p className="whitespace-pre-wrap text-gray-700">{term.notes}</p>}
@@ -136,6 +138,13 @@ function ReadWord({ term, onEdit }: { term: Term; onEdit: () => void }) {
       </div>
     </div>
   )
+}
+
+function studyStatus({ strength, due }: Term): string {
+  if (!due) return 'New. You haven’t studied it yet.'
+  if (strength === 'unchecked') return `Marked as known. First check ${shortDate(due)}.`
+  const label = { weak: 'Weak', medium: 'Medium', strong: 'Strong', new: 'New' }[strength]
+  return `${label}. Next review ${shortDate(due)}.`
 }
 
 function EditWord({

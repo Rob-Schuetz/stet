@@ -14,6 +14,14 @@ MY_WORDS_DECK = "My words"
 WEAK_BELOW_DAYS = 7
 STRONG_ABOVE_DAYS = 30
 
+# Share of questions about strong words that are typed. The rest are multiple choice.
+STRONG_TYPED_SHARE = 0.8
+
+# A word marked "know it" is checked within this many days. Until then it is
+# treated as if it would be remembered for about this long.
+KNOWN_CHECK_DAYS = 14
+KNOWN_STABILITY_DAYS = 14.0
+
 
 class Settings:
     def __init__(self) -> None:

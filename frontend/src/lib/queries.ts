@@ -6,7 +6,24 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import type { Deck, Health, SenseInput, Term, TermPage, TermPatch } from '@/types'
+import type {
+  AddAgain,
+  AnswerInput,
+  Deck,
+  Feedback,
+  Health,
+  Hint,
+  NearMiss,
+  Question,
+  SenseInput,
+  SortBatch,
+  StudyRequest,
+  StudySettings,
+  Term,
+  TermPage,
+  TermPatch,
+  Today,
+} from '@/types'
 
 const PAGE_SIZE = 50
 
@@ -54,18 +71,19 @@ export function useLookup(word: string) {
   })
 }
 
-/** A change to a word. Refreshes every list that could show it. */
-function useTermMutation<Input>(mutationFn: (input: Input) => Promise<Term>) {
+/** After a word changed: store it, and refresh everything that could show it. */
+function useTermChanged() {
   const client = useQueryClient()
-  return useMutation({
-    mutationFn,
-    onSuccess: (term) => {
-      client.setQueryData(['term', term.id], term)
-      for (const key of ['terms', 'decks', 'lookup', 'health']) {
-        void client.invalidateQueries({ queryKey: [key] })
-      }
-    },
-  })
+  return (term: Term) => {
+    client.setQueryData(['term', term.id], term)
+    for (const key of ['terms', 'decks', 'lookup', 'health', 'today', 'triage']) {
+      void client.invalidateQueries({ queryKey: [key] })
+    }
+  }
+}
+
+function useTermMutation<Input>(mutationFn: (input: Input) => Promise<Term>) {
+  return useMutation({ mutationFn, onSuccess: useTermChanged() })
 }
 
 /** Without a sense, Claude fills in the entry. */
@@ -79,6 +97,90 @@ export function useEditTerm(id: number) {
   return useTermMutation((patch: TermPatch) => api.patch<Term>(`/api/terms/${id}`, patch))
 }
 
-export function useAddMissingMeanings() {
-  return useTermMutation((id: number) => api.post<Term>(`/api/terms/${id}/meanings`))
+/** "Add anyway", for a word that is already here. */
+export function useAddAgain() {
+  const changed = useTermChanged()
+  return useMutation({
+    mutationFn: (id: number) => api.post<AddAgain>(`/api/terms/${id}/add-again`),
+    onSuccess: (result) => changed(result.term),
+  })
+}
+
+export function useToday() {
+  return useQuery({
+    queryKey: ['today'],
+    queryFn: () => api.get<Today>('/api/today'),
+    staleTime: 0,
+  })
+}
+
+/** A session's questions: today's review, or a number of words from the Study
+ *  screen. Fetched once per visit. */
+export function useSession(request?: StudyRequest) {
+  return useQuery({
+    queryKey: ['session', request],
+    queryFn: () => api.post<{ questions: Question[] }>('/api/sessions', request),
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnMount: 'always',
+    refetchOnReconnect: false,
+  })
+}
+
+export function useAnswer() {
+  return useMutation({
+    mutationFn: (answer: AnswerInput) => api.post<Feedback | NearMiss>('/api/answers', answer),
+  })
+}
+
+export function useOverride() {
+  return useMutation({
+    mutationFn: (answerId: number) =>
+      api.post<{ next_review: string | null }>(`/api/answers/${answerId}/override`),
+  })
+}
+
+export function useHint() {
+  return useMutation({
+    mutationFn: (questionId: string) => api.post<Hint>(`/api/questions/${questionId}/hint`),
+  })
+}
+
+export function useSortBatch() {
+  return useQuery({
+    queryKey: ['triage'],
+    queryFn: () => api.get<SortBatch>('/api/triage'),
+    staleTime: Infinity,
+    refetchOnMount: 'always',
+  })
+}
+
+export function useSaveSort() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (choices: { term_id: number; known: boolean | null }[]) =>
+      api.post<SortBatch>('/api/triage', { choices }),
+    onSuccess: (next) => {
+      client.setQueryData(['triage'], next)
+      for (const key of ['terms', 'term', 'today']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+    },
+  })
+}
+
+export function useStudySettings() {
+  return useQuery({
+    queryKey: ['settings'],
+    queryFn: () => api.get<StudySettings>('/api/settings'),
+  })
+}
+
+export function useSaveSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (patch: Partial<StudySettings>) =>
+      api.patch<StudySettings>('/api/settings', patch),
+    onSuccess: (saved) => client.setQueryData(['settings'], saved),
+  })
 }
