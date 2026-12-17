@@ -3,10 +3,11 @@
 import random
 
 import pytest
+from sqlalchemy import select
 
 from app.config import WEAK_BELOW_DAYS
 from app.db.engine import get_session_factory
-from app.db.models import Schedule
+from app.db.models import Schedule, Term
 from app.seeding.seed import seed_database
 from app.study.grading import grade_typed
 from app.study.questions import build_question, can_ask, choose_mode
@@ -60,7 +61,7 @@ def test_no_choice_question_has_two_right_answers(bank):
                 if meaning.pos not in RARE:
                     assert shown.pos == meaning.pos
             checked += 1
-    assert checked == 1862 * 3
+    assert checked == 1949 * 3
 
 
 @pytest.mark.parametrize("mode", ["choose_meaning", "choose_word", "type_word", "choose_synonym"])
@@ -123,13 +124,15 @@ def test_no_synonym_question_has_two_right_answers(bank):
     assert len(words) > 1300
 
 
-def test_definitions_that_name_their_word_are_not_among_meanings_to_choose(bank):
-    hidden = 0
-    for entry, meaning in every_meaning(bank):
-        if hide_word(meaning.definition, entry.word) != meaning.definition:
-            hidden += 1
-            assert not can_ask(bank, entry, meaning, "choose_meaning")
-    assert hidden >= 29
+def test_a_definition_that_names_its_word_is_not_among_meanings_to_choose(db):
+    """None of the standard definitions do, but one you write yourself might."""
+    libel = db.scalar(select(Term).where(Term.word == "libel"))
+    libel.senses[0].definition = "a libelous statement"
+    db.flush()
+    bank = WordBank(db)
+    entry = bank.entries[libel.id]
+    assert not can_ask(bank, entry, entry.meanings[0], "choose_meaning")
+    assert can_ask(bank, entry, entry.meanings[0], "type_word")
     assert choose_mode(None, lambda mode: mode != "choose_meaning") == "choose_word"
 
 
@@ -200,7 +203,6 @@ def test_typos_and_endings():
         ("He spent thriftily.", "thrifty", "He spent ____.", "thriftily"),
         ("He was dogged by doubt.", "dog", "He was ____ by doubt.", "dogged"),
         ("It was an ad hoc fix.", "ad hoc", "It was an ____ fix.", "ad hoc"),
-        ("Her joy waxed. This word has other definitions but", "wax", "Her joy ____.", "waxed"),
         ("Anyone could imitate it, so it is not inimitable.", "inimitable",
          "Anyone could ____ it, so it is not ____.", "inimitable"),
     ],

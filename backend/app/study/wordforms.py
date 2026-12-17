@@ -101,12 +101,6 @@ def one_typo_apart(a: str, b: str) -> bool:
     return short[i:] == long[i + 1 :]
 
 
-# Notes that ended up at the end of a few example sentences in the source decks.
-_STRAY_NOTE = re.compile(
-    r"\s+(?:This word has other definitions|(?:noun|verb|adjective|adverb):).*$"
-)
-
-
 @dataclass(frozen=True)
 class BlankedSentence:
     text: str
@@ -119,7 +113,6 @@ def blank_sentence(sentence: str, word: str) -> BlankedSentence | None:
 
     None when the sentence doesn't use the word.
     """
-    sentence = _STRAY_NOTE.sub("", sentence)
     exact = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.IGNORECASE)
     if match := exact.search(sentence):
         form = match[0]

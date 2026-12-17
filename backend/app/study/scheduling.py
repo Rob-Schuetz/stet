@@ -23,13 +23,17 @@ from app.config import KNOWN_CHECK_DAYS, KNOWN_STABILITY_DAYS
 from app.db.models import ReviewLog, Schedule, StudySettings, Term
 from app.study.clock import day_start, study_day
 
+# FSRS pauses to make up a unique number for each card that has none. Cards here
+# are told apart by their word, so any number will do.
+CARD_ID = 0
 
-def _midnight(day: date) -> datetime:
+
+def at_midnight(day: date) -> datetime:
     """FSRS takes moments in UTC. One fixed time of day makes it count study days."""
     return datetime.combine(day, time(), tzinfo=UTC)
 
 
-def _fsrs(recall_target: float) -> Scheduler:
+def fsrs_scheduler(recall_target: float) -> Scheduler:
     return Scheduler(desired_retention=recall_target, learning_steps=(), relearning_steps=())
 
 
@@ -45,14 +49,21 @@ def _repeatable(term_id: int) -> Iterator[None]:
         random.setstate(state)
 
 
+def new_card() -> Card:
+    return Card(card_id=CARD_ID)
+
+
 def known_card(day: date) -> Card:
     """A starting point for a word marked "know it", until its first check."""
-    difficulty = _fsrs(0.9).review_card(Card(), Rating.Good, _midnight(day))[0].difficulty
+    difficulty = (
+        fsrs_scheduler(0.9).review_card(new_card(), Rating.Good, at_midnight(day))[0].difficulty
+    )
     return Card(
+        card_id=CARD_ID,
         state=State.Review,
         stability=KNOWN_STABILITY_DAYS,
         difficulty=difficulty,
-        last_review=_midnight(day),
+        last_review=at_midnight(day),
     )
 
 
@@ -94,15 +105,17 @@ def rebuild_schedule(db: Session, term: Term) -> Schedule | None:
     if not answers:
         return term.schedule
     target = db.get_one(StudySettings, 1).recall_target
-    scheduler = _fsrs(target)
-    card = Card()
+    scheduler = fsrs_scheduler(target)
+    card = new_card()
     first_rating = answers[0][1]
     # A word that fails its first check wasn't known after all, so it starts as new.
     if term.triage == "known" and term.triaged_at and first_rating != Rating.Again:
         card = known_card(study_day(term.triaged_at))
     with _repeatable(term.id):
         for answered_at, rating in answers:
-            card, _ = scheduler.review_card(card, Rating(rating), _midnight(study_day(answered_at)))
+            card, _ = scheduler.review_card(
+                card, Rating(rating), at_midnight(study_day(answered_at))
+            )
     last_answer = answers[-1][0]
     misses = _missed_in_practice(db, term.id, since=last_answer)
     due = min([card.due.date(), *(day + timedelta(days=1) for day in misses)])

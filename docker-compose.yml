@@ -28,6 +28,9 @@ services:
       STET_DATABASE_URL: postgresql+psycopg2://stet:stet@db:5432/stet
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       STET_CLAUDE_MODEL: ${STET_CLAUDE_MODEL:-opus}
+    volumes:
+      # Read only, to show when the last backup was made.
+      - ./backups/daily:/backups:ro
     depends_on:
       db:
         condition: service_healthy
@@ -37,6 +40,27 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+    restart: unless-stopped
+
+  # Makes a backup every day and checks that it can be restored.
+  backup:
+    image: postgres:16
+    container_name: stet-backup
+    init: true
+    entrypoint: ["bash", "/scripts/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: stet
+      PGPASSWORD: stet
+      PGDATABASE: stet
+      TZ: America/Los_Angeles
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups/daily:/backups
+    depends_on:
+      # The app creates the tables and loads the words.
+      app:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

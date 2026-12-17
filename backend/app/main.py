@@ -14,7 +14,7 @@ from dataclasses import asdict
 from fastapi import FastAPI
 
 from app.db.engine import create_all_tables, dispose_engine, get_session_factory
-from app.routers import decks, export, health, study, terms
+from app.routers import backups, decks, export, health, stats, study, terms
 from app.seeding.seed import seed_database
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -36,5 +36,5 @@ app = FastAPI(
     title="Stet", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json"
 )
 
-for router in (health.router, decks.router, terms.router, study.router, export.router):
-    app.include_router(router, prefix="/api")
+for module in (health, decks, terms, study, stats, export, backups):
+    app.include_router(module.router, prefix="/api")

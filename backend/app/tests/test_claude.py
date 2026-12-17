@@ -145,7 +145,9 @@ def test_adding_a_word_again_moves_it_up_and_fills_in_meanings(client, fake_clau
     assert (result["moved_to_front"], result["meanings_added"]) == (True, 1)
     assert [s["origin"] for s in result["term"]["senses"]] == ["seed", "generated"]
     assert [d["name"] for d in result["term"]["decks"]] == ["New Words I", "My words"]
-    assert "defamation by written" in json.loads(fake_claude.call()["prompt"])["known_meanings"][0]
+    assert (
+        "published false statement" in json.loads(fake_claude.call()["prompt"])["known_meanings"][0]
+    )
 
     fake_claude({**ENTRY, "senses": []})
     again = client.post(url).json()

@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import type {
   AddAgain,
   AnswerInput,
+  Backups,
   Deck,
   Feedback,
   Health,
@@ -17,6 +18,7 @@ import type {
   SenseInput,
   Session,
   SortBatch,
+  Stats,
   StudyRequest,
   StudySettings,
   Term,
@@ -188,5 +190,21 @@ export function useSaveSettings() {
   return useMutation({
     mutationFn: (patch: Partial<StudySettings>) => api.patch<StudySettings>('/api/settings', patch),
     onSuccess: (saved) => client.setQueryData(['settings'], saved),
+  })
+}
+
+export function useStats() {
+  return useQuery({
+    queryKey: ['stats'],
+    queryFn: () => api.get<Stats>('/api/stats'),
+    staleTime: 0,
+  })
+}
+
+export function useBackups() {
+  return useQuery({
+    queryKey: ['backups'],
+    queryFn: () => api.get<Backups>('/api/backups'),
+    staleTime: 0,
   })
 }

@@ -138,3 +138,20 @@ export type StudySettings = {
   session_cap: number
   pairs_per_match: number
 }
+
+export type ForecastDay = { day: string; reviews: number; new: number }
+
+export type Stats = {
+  words: Record<'new' | 'unchecked' | 'weak' | 'medium' | 'strong' | 'suspended', number>
+  recall: { days: number; remembered: number; asked: number; target: number }
+  forecast: ForecastDay[]
+  most_missed: {
+    term_id: number
+    word: string
+    definition: string
+    days_missed: number
+    days_studied: number
+  }[]
+}
+
+export type Backups = { last: string | null; kept: number; overdue: boolean }

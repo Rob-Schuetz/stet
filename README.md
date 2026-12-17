@@ -4,7 +4,7 @@ A private vocabulary trainer that runs on your own computer. Stet quizzes you on
 
 *Stet* is the proofreader's mark for "let it stand".
 
-> **Status:** phases 1 to 3 of 4 are built. Phase 4 adds a progress screen and automatic backups.
+> **Status:** the first version is complete. All four phases are built.
 
 ## What works now
 
@@ -17,10 +17,8 @@ A private vocabulary trainer that runs on your own computer. Stet quizzes you on
 - **Quick add:** type a word and Claude fills in the rest, or fill it in yourself
 - **Editing:** change any word, or suspend it to leave it out of reviews
 - **Export:** download every word as a CSV file
-
-## What comes next
-
-- **Progress:** words by strength, recall rate, upcoming workload and automatic backups (phase 4)
+- **Progress:** words by strength, how often you remember them, the next 30 days of work, and the words you miss most
+- **Daily backups:** made automatically, and each one is test-restored before it's kept
 
 ## Running it
 
@@ -39,7 +37,7 @@ Open <http://localhost:8090>. The first start loads the words, which takes a few
 | Update after a code change | `docker compose up --build -d` |
 | See what the app is doing | `docker compose logs -f app` |
 
-Your words live in a Docker volume called `stet_pgdata` and survive restarts and rebuilds. `docker compose down -v` deletes them, so make a backup first.
+Your words live in a Docker volume called `stet_pgdata` and survive restarts and rebuilds. `docker compose down -v` deletes them, so make a [backup](#backup-and-restore) first.
 
 To use another port, copy `.env.example` to `.env` and change `STET_PORT`.
 
@@ -73,6 +71,13 @@ The Mac must be awake. There is no login, so anyone on your Wi-Fi can open the a
 - **Quick sort:** a word you mark as known gets one typed check within two weeks. If you miss it, it starts over as a new word.
 
 New words come in the order of the original decks, after any you added yourself. Change the number of new words a day, the daily limit and the 90% target under **Settings**.
+
+## The Progress screen
+
+- **Your words:** how many are strong, medium and weak. "Lasts 30 days" means that after 30 days you'd still have a 90% chance of remembering it.
+- **Recall:** how often you remembered a word when it came back for review in the last 30 days. Your first answer to a word doesn't count, and neither does practice.
+- **The next 30 days:** an estimate. It plays out each day with the same rules as the daily review, and assumes you study every day. Use it to see what a change to **New words a day** would do.
+- **Words you miss most:** up to 10 words you got wrong on two or more days.
 
 ## Letting Claude fill in words
 
@@ -116,25 +121,27 @@ If you reach your plan's limit, adding a word shows Claude's message and you can
 
 ## Backup and restore
 
-**Back up** everything, including your edits, to a file in `backups/`:
+Stet makes a backup every day it runs, soon after 4 a.m. Pacific or when your Mac next wakes up. Each one holds everything: words, edits, schedules and every answer. Stet restores it into an empty database and counts your answers before keeping it.
+
+Backups are in `backups/daily/`, one file a day. Stet keeps the last 30 days, and the first backup of each month for good. **Settings** shows the date of the last one, and the Today screen warns you if your answers go without a backup for more than a day.
+
+These files are on the same disk as the app, and Git ignores them. Time Machine copies them if it covers this folder. Otherwise, copy one somewhere else now and then.
+
+**Restore** a backup with its file name:
 
 ```bash
-mkdir -p backups
+scripts/restore.sh backups/daily/stet-2026-12-18.dump
+```
+
+It shows what the backup and the app each hold, and asks before replacing anything. What the app held is saved to `backups/` first, so you can undo a restore. A damaged file changes nothing.
+
+To move to a new computer, start Stet there, copy a backup over and restore it the same way.
+
+**Back up right now**, such as before `docker compose down -v`:
+
+```bash
 docker compose exec -T db pg_dump -U stet -d stet -Fc > "backups/stet-$(date +%F).dump"
 ```
-
-Git ignores `backups/`, so copy the file somewhere else as well.
-
-**Restore** a backup. This replaces everything in the app with what the file holds:
-
-```bash
-docker compose stop app
-docker compose up -d --wait db
-docker compose exec -T db pg_restore -U stet -d stet --clean --if-exists --single-transaction < backups/stet-2026-12-17.dump
-docker compose up -d
-```
-
-The same steps work on a new computer.
 
 ## Stack
 
@@ -150,6 +157,7 @@ Browser -> port 8090 -> stet-app container
                           nginx: the front end
                           FastAPI: the API, under /api
                         stet-postgres container: the database
+                        stet-backup container: the daily backup
 ```
 
 ## Tests
@@ -170,12 +178,18 @@ The tests use a separate database called `stet_test`. They never touch your word
 | `terms.json` | One entry per unique word, which the app loads |
 | `all_terms_raw.csv` | Text as extracted from the printed decks |
 | `generated_examples.json` | The generated example sentences, by word and meaning |
+| `corrections.json` | Typos in the original cards and their fixes |
+| `definitions.json` | The standardized meanings the app uses in place of the ones on the cards |
 | `near_words.json` | Pairs of words too close in meaning to appear as options in the same question |
 | `build_near_words.py` | Makes `near_words.json` from [WordNet](https://wordnet.princeton.edu) (its license is in `WORDNET_LICENSE.txt`) |
 | `extract_terms.py` | Turns the printed deck PDFs into `all_terms_raw.csv` |
 | `build_seed.py` | Turns `all_terms_raw.csv` into the two files above |
 
-Every start adds any words that are missing from the database. It never changes a word that is already there, so your edits are safe. The one addition is a generated example sentence for a meaning that has none. It's offered once, so a sentence you delete stays deleted.
+Every start adds any words that are missing from the database. It never changes a word that is already there, so your edits are safe. There are three exceptions, each applied once: a generated example sentence for a meaning that has none, the typo fixes in `corrections.json`, and the meanings in `definitions.json`. None of them touches text you've changed, and if you undo one, it stays undone.
+
+### Standardized definitions
+
+The original cards were written by several people. Claude rewrote every meaning to the rules it follows for words you add: one plain, precise phrase that doesn't use the word itself, and up to five real synonyms. It corrected wrong definitions and parts of speech, merged repeated meanings, and added common meanings that were missing, which are labeled "written by Claude". The originals are still in `terms.json` and `vocabulary_terms.csv`.
 
 To rebuild the word files:
 

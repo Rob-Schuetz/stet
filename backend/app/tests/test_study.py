@@ -493,7 +493,7 @@ def test_a_typo_that_spells_another_word_on_the_list_is_wrong(client, db):
 
 def test_the_form_in_the_sentence_is_as_right_as_the_word(client, db):
     question = typed_question(client, db, "thrifty")
-    assert question["prompt"] == "spending money wisely"
+    assert question["prompt"] == "careful not to waste money"
     assert question["sentence"].startswith("He was economical, spending his money ____ and on")
     assert answer(client, question, text="thriftily")["result"] == "correct"
     assert db.scalar(select(ReviewLog)).rating == 3
@@ -503,10 +503,10 @@ def test_strong_words_are_typed_from_the_definition_alone(client, db):
     give_schedule(db, ["thrifty"], clock.day_start(date(2026, 12, 17)), stability=60)
     only(db, db.scalar(select(Term).where(Term.word == "thrifty")))
     (question,) = study(client, count=1, mode="type_word")
-    assert (question["prompt"], question["sentence"]) == ("spending money wisely", None)
+    assert (question["prompt"], question["sentence"]) == ("careful not to waste money", None)
 
 
-@pytest.mark.parametrize("typed", ["calumny", "Aspersion", "slander"])
+@pytest.mark.parametrize("typed", ["calumny", "Defamation", "slander"])
 def test_a_synonym_gets_another_try_without_penalty(client, db, typed):
     question = typed_question(client, db, "libel")
     reply = answer(client, question, text=typed)
@@ -693,7 +693,8 @@ def test_a_phase_1_database_is_upgraded(client, db):
         """
         DROP TABLE question;
         DROP TRIGGER review_log_append_only ON review_log;
-        ALTER TABLE term DROP queued_at, DROP triage, DROP triaged_at;
+        ALTER TABLE term DROP queued_at, DROP triage, DROP triaged_at, DROP corrected,
+            DROP standardized;
         ALTER TABLE review_log DROP hint_used, DROP confused_with_id, DROP overrides_id,
             DROP source;
         ALTER TABLE sense DROP sentence_offered;

@@ -62,6 +62,11 @@ class Term(Base):
     triaged_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     edited_at: Mapped[datetime | None]
+    # Set once the seed loader has corrected this word's typos, so that a change
+    # you make afterwards stands.
+    corrected: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The same, for the standardized definitions.
+    standardized: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     senses: Mapped[list["Sense"]] = relationship(
         back_populates="term", order_by="Sense.position", cascade="all, delete-orphan"

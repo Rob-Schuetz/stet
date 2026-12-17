@@ -1,6 +1,8 @@
 """Find pairs of words that are too close in meaning to appear together in a quiz.
 
-usage: python build_near_words.py <wordnet dict folder> terms.json near_words.json
+usage: python build_near_words.py <wordnet dict folder> terms.json definitions.json near_words.json
+
+Uses the original meanings and the standardized ones.
 
 Two words are near when, in the same part of speech, either word or one of its
 listed synonyms shares a WordNet meaning with the other, or their own meanings
@@ -41,8 +43,11 @@ def read_wordnet(path: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     return meanings, linked
 
 
-def main(wordnet_dir: str, terms_path: str, out_path: str) -> None:
+def main(wordnet_dir: str, terms_path: str, definitions_path: str, out_path: str) -> None:
     terms = json.loads(Path(terms_path).read_text(encoding="utf-8"))
+    definitions = json.loads(Path(definitions_path).read_text(encoding="utf-8"))
+    for term in terms:
+        term["senses"] += [new for new in definitions[term["term"]] if "same_as" not in new]
     near = collections.defaultdict(set)
     for pos, name in FILES.items():
         meanings, linked = read_wordnet(Path(wordnet_dir) / f"data.{name}")

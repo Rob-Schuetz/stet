@@ -9,8 +9,8 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 # Deck that collects the words added in the app.
 MY_WORDS_DECK = "My words"
 
-# A word's strength comes from its stability: the days until recall is expected
-# to fall to the target. These cutoffs are starting guesses.
+# A word's strength comes from its stability: the days until the chance of
+# remembering it falls to 90%. These cutoffs are starting guesses.
 WEAK_BELOW_DAYS = 7
 STRONG_ABOVE_DAYS = 30
 
@@ -28,6 +28,8 @@ class Settings:
         self.database_url: str = os.getenv(
             "STET_DATABASE_URL", "postgresql+psycopg2://stet:stet@db:5432/stet"
         )
+        # Where the backup container leaves its files.
+        self.backup_dir: Path = Path(os.getenv("STET_BACKUP_DIR", "/backups"))
         self.seed_dir: Path = Path(os.getenv("STET_SEED_DIR", str(BACKEND_DIR / "seed_data")))
 
         # Claude fills in the words you add. Without a token, you fill them in.

@@ -45,8 +45,10 @@ The seed pack is in `backend/seed_data/` and holds everything the build needs:
 Rules for the build:
 
 - Load `terms.json`. Do not parse the PDFs again.
+- At Rob’s request, `definitions.json` holds a standardized version of every meaning, written to the same rules as words added in the app. It replaces the original meanings wherever Rob hasn’t edited them. 23 repeated meanings were merged and 110 common ones added, so the app has 1,949 meanings.
+- 30 words had a typo, stray text or a misplaced sentence in the original cards. `corrections.json` fixes them as they load and in an existing database, only where the text is unchanged. `terms.json` stays as it is.
 - Twelve cards had garbled or run-together text and were corrected by hand in `build_seed.py`. Six more had a missing or garbled part of speech filled in.
-- 86 words have more than one sense. Show every sense in feedback, but quiz one sense at a time.
+- Some words have more than one sense. Show every sense in feedback, but quiz one sense at a time.
 - Keep the repository private. The Magoosh definitions and sentences are someone else’s writing.
 
 ### Example sentences to generate
@@ -84,7 +86,7 @@ Three findings drive this design:
 | Multiple choice | Pick the meaning of a word, or the word for a meaning, from 4 options | New and weak words | 1,773 |
 | Type the word | Read the definition and type the word. For all but strong words, the example sentence with the word blanked out is shown under the definition | Medium and strong words | 1,773 |
 | Matching | Pair n words with their meanings (4 to 10 pairs, default 6) | Warm-up and free practice | 1,773 |
-| Synonym pick | Choose the closest synonyms, two per option where the word has two | Strong words, for variety | 1,321, leaving out synonyms that give the word away |
+| Synonym pick | Choose the closest synonyms, two per option where the word has two | Strong words, for variety | 1,733, leaving out synonyms that give the word away |
 
 Matching is for warm-up only. Each pair you solve makes the rest easier, so a correct match is weak evidence that you know the word.
 
@@ -138,7 +140,9 @@ stet-app container
    |
    v
 stet-postgres container -- words, schedules, every answer
-   (filled from backend/seed_data/terms.json at first start)
+   ^  (filled from backend/seed_data/terms.json at first start)
+   |
+stet-backup container -- a tested backup every day, in backups/daily
 ```
 
 ### What to reuse from Line2Gain
@@ -191,6 +195,7 @@ The review log is the one table that cannot be rebuilt, so it is append-only and
 | `POST /api/triage` | Save quick sort choices |
 | `GET`, `POST`, `PATCH /api/terms` | Search, add and edit words |
 | `GET /api/stats` | Progress screen data |
+| `GET /api/backups` | Date of the last backup, and whether one is overdue |
 | `GET /api/export.csv` | All words with their current strength |
 | `GET /api/health` | Container health check |
 
@@ -215,7 +220,7 @@ Build in four phases. The app is usable for daily study after phase 2. Finish an
 
 ### Tests that must pass
 
-- The seed loads 1,793 source cards, 1,773 terms and 1,862 senses.
+- The seed loads 1,793 source cards, 1,773 terms and 1,862 senses, which become 1,949 standardized meanings.
 - No multiple-choice question offers two right answers, checked across every term.
 - Every seeded word has an example sentence after phase 3, and each generated sentence contains its word.
 - No prompt contains its own answer, checked across every term and mode.

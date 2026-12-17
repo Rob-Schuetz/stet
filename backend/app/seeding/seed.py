@@ -2,8 +2,12 @@
 
 Runs at every start and only adds what is missing. A word that is already in
 the database is skipped whole, so edits, schedules and answers are never
-touched, even when the word files change. The one addition to existing words is
-a generated example sentence, offered once to each meaning that has none.
+touched, even when the word files change. There are three exceptions, each
+applied once and never to text you have changed:
+
+- a generated example sentence for each meaning that has none
+- the typos listed in corrections.json
+- the standardized meanings in definitions.json
 
     python -m app.seeding.seed
 """
@@ -15,10 +19,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
-from app.db.models import Deck, Sense, StudySettings, Term, TermDeck
+from app.db.models import Deck, ReviewLog, Sense, StudySettings, Term, TermDeck
 from app.textnorm import word_key
 
 logger = logging.getLogger(__name__)
@@ -34,6 +38,8 @@ class SeedResult:
     senses: int = 0
     cards: int = 0
     generated_sentences: int = 0
+    corrected: int = 0
+    standardized: int = 0
     already_present: int = 0
     # Words in the file that were already added by hand. The hand-added one wins.
     skipped_added_by_hand: int = 0
@@ -80,6 +86,119 @@ def _offer_sentences(session: Session, entries: list[dict], generated: dict) -> 
             added += 1
         sense.sentence_offered = True
     return added
+
+
+def read_corrections(seed_dir: Path) -> dict[str, dict]:
+    """Typos in terms.json, by word. Each lists the exact text and its replacement."""
+    return json.loads((seed_dir / "corrections.json").read_text(encoding="utf-8"))
+
+
+def _correct(session: Session, corrections: dict[str, dict]) -> int:
+    """Fix known typos, once for each word, where the text is still as it was loaded."""
+    corrected = 0
+    terms = session.scalars(select(Term).where(Term.seed_key.in_(corrections), ~Term.corrected))
+    for term in terms.all():
+        fixes = corrections[term.seed_key]
+        definitions = {fix["from"]: fix["to"] for fix in fixes.get("definitions", [])}
+        sentences = {fix["from"]: fix["to"] for fix in fixes.get("examples", [])}
+        changed = False
+        for sense in term.senses:
+            if sense.definition in definitions:
+                sense.definition = definitions[sense.definition]
+                changed = True
+            if any(example["text"] in sentences for example in sense.examples):
+                sense.examples = [
+                    {**example, "text": text}
+                    for example in sense.examples
+                    for text in sentences.get(example["text"], [example["text"]])
+                ]
+                changed = True
+        if "word" in fixes and term.word == term.seed_key:
+            key = word_key(fixes["word"])
+            if not session.scalar(select(Term.id).where(Term.word_key == key)):
+                term.word, term.word_key = fixes["word"], key
+                changed = True
+        term.corrected = True
+        corrected += changed
+    return corrected
+
+
+def read_definitions(seed_dir: Path) -> dict[str, list[dict]]:
+    """Standardized meanings, by word. `meaning` is the number of the original
+    meaning it replaces. One with `same_as` repeats another, and one without a
+    number is new."""
+    return json.loads((seed_dir / "definitions.json").read_text(encoding="utf-8"))
+
+
+def _standardize(
+    session: Session, entries: list[dict], corrections: dict, generated: dict, definitions: dict
+) -> int:
+    """Replace the original meanings, once for each word, where they are unchanged."""
+    originals = {entry["term"]: entry["senses"] for entry in entries}
+    has_answers = set(session.scalars(select(ReviewLog.sense_id).distinct()))
+    standardized = 0
+    terms = session.scalars(
+        select(Term)
+        .options(selectinload(Term.senses))
+        .where(Term.seed_key.in_(definitions), ~Term.standardized)
+    )
+    for term in terms.all():
+        key = term.seed_key
+        term.standardized = True
+        typos = {fix["from"]: fix["to"] for fix in corrections.get(key, {}).get("definitions", [])}
+        before = {
+            number: (sense["pos"], typos.get(sense["definition"], sense["definition"]))
+            + (sense["synonyms"],)
+            for number, sense in enumerate(originals[key], 1)
+        }
+        unchanged = {
+            sense.position: sense
+            for sense in term.senses
+            if (sense.pos, sense.definition, sense.synonyms) == before.get(sense.position)
+        }
+        edited = unchanged.keys() != before.keys() or len(term.senses) != len(before)
+        next_position = max((sense.position for sense in term.senses), default=0) + 1
+        for new in definitions[key]:
+            sense = unchanged.get(new.get("meaning"))
+            if "same_as" in new:
+                first = unchanged.get(new["same_as"])
+                if sense is None or first is None:
+                    continue
+                if sense.id in has_answers:
+                    # It can't be removed, so make it match.
+                    sense.pos, sense.definition = first.pos, first.definition
+                    sense.synonyms = first.synonyms
+                else:
+                    shown = [example["text"] for example in first.examples]
+                    more = [e for e in sense.examples if e["text"] not in shown]
+                    first.examples = first.examples + more
+                    term.senses.remove(sense)
+            elif "meaning" in new:
+                if sense is None:
+                    continue
+                sense.pos, sense.definition = new["pos"], new["definition"]
+                sense.synonyms = new["synonyms"]
+                old = generated.get(key, {}).get(str(sense.position))
+                if "example" in new and sense.examples == [{"text": old, "origin": "generated"}]:
+                    sense.examples = [{"text": new["example"], "origin": "generated"}]
+            elif not edited:
+                # Some original sentences were about this meaning all along.
+                moved = [e for s in term.senses for e in s.examples if e["text"] == new["example"]]
+                for other in term.senses:
+                    other.examples = [e for e in other.examples if e not in moved]
+                term.senses.append(
+                    Sense(
+                        position=next_position,
+                        pos=new["pos"],
+                        definition=new["definition"],
+                        synonyms=new["synonyms"],
+                        examples=moved or [{"text": new["example"], "origin": "generated"}],
+                        origin="generated",
+                    )
+                )
+                next_position += 1
+        standardized += bool(unchanged)
+    return standardized
 
 
 def seed_database(session: Session, seed_dir: Path | None = None) -> SeedResult:
@@ -142,6 +261,11 @@ def seed_database(session: Session, seed_dir: Path | None = None) -> SeedResult:
     session.flush()
     generated = read_generated_examples(seed_dir)
     result.generated_sentences = _offer_sentences(session, entries, generated)
+    corrections = read_corrections(seed_dir)
+    result.corrected = _correct(session, corrections)
+    result.standardized = _standardize(
+        session, entries, corrections, generated, read_definitions(seed_dir)
+    )
     session.commit()
     return result
 

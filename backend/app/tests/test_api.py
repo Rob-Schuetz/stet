@@ -53,7 +53,7 @@ def test_search_puts_word_matches_first(client):
 
 def test_search_covers_definitions_and_synonyms(client):
     assert "libel" in [t["word"] for t in search(client, q="calumny")["items"]]
-    assert "libel" in [t["word"] for t in search(client, q="defamation by written")["items"]]
+    assert "libel" in [t["word"] for t in search(client, q="published false statement")["items"]]
 
 
 @pytest.mark.parametrize("q", ["%", "_", "\\", "100%_"])
@@ -76,7 +76,7 @@ def test_filters(client):
     assert search(client, show="added")["total"] == 0
     assert search(client, show="suspended")["total"] == 0
     adverbs = search(client, pos="adverb", limit=200)
-    assert 0 < adverbs["total"] <= 11
+    assert 0 < adverbs["total"] <= 13
     assert all("adverb" in [s["pos"] for s in t["senses"]] for t in adverbs["items"])
 
 
@@ -149,8 +149,8 @@ def test_add_a_meaning_to_an_existing_word(client):
 
 def test_editing_a_sentence_relabels_only_that_sentence(client):
     modicum = find(client, "modicum")
-    sense = next(s for s in modicum["senses"] if s["examples"][0]["origin"] == "original")
-    original = sense["examples"][0]["text"]
+    sense = modicum["senses"][0]
+    original = next(e["text"] for e in sense["examples"] if e["origin"] == "original")
     body = {"id": sense["id"], "pos": "noun", "definition": sense["definition"]}
     term = client.patch(
         f"/api/terms/{modicum['id']}",
@@ -232,5 +232,6 @@ def test_export_has_every_word(client, db):
     assert by_word["café zarf"]["decks"] == "My words"
     modicum = by_word["modicum"]
     assert modicum["decks"] == "New Words I; Magoosh GRE Flashcards Advanced VII"
-    assert modicum["definition"].startswith("1. a moderate or small amount\n2. ")
+    assert modicum["definition"].startswith("a small but worthwhile amount")
+    assert by_word["sow"]["definition"].startswith("1. to plant a feeling or idea")
     assert modicum["strength"] == "new"

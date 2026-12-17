@@ -8,7 +8,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.db.models import ReviewLog, Schedule, StudySettings, Term, TermDeck
-from app.study.clock import ZONE, day_start, study_day
+from app.study.clock import day_start, study_day, study_day_of
 
 FIRST_ANSWERS = (ReviewLog.changed_schedule, ReviewLog.overrides_id.is_(None))
 
@@ -119,8 +119,7 @@ def words_studied_since(db: Session, start: datetime) -> int:
 
 def streak(db: Session, moment: datetime) -> int:
     """Days in a row with at least one answer. Today only counts once you've started."""
-    local = func.timezone(ZONE.key, ReviewLog.answered_at)
-    day = func.date(local - timedelta(hours=4))
+    day = study_day_of(ReviewLog.answered_at)
     studied = set(db.scalars(select(day).where(ReviewLog.overrides_id.is_(None)).distinct()))
     current = study_day(moment)
     if current not in studied:

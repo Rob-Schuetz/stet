@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { Check, Moon, Sun } from 'lucide-react'
+import { BackupWarning } from '@/components/shared/BackupWarning'
 import { Button, Card, ErrorNote, Field, Input, Select, Spinner } from '@/components/shared/ui'
-import { useSaveSettings, useStudySettings } from '@/lib/queries'
+import { useBackups, useSaveSettings, useStudySettings } from '@/lib/queries'
 import { ACCENTS, useTheme } from '@/lib/theme'
-import { cn } from '@/lib/utils'
+import { cn, shortDate } from '@/lib/utils'
 import type { StudySettings } from '@/types'
 
 const RECALL_TARGETS = [0.8, 0.85, 0.9, 0.95]
@@ -25,6 +26,9 @@ export function SettingsPage() {
       <Section title="Appearance">
         <Appearance />
       </Section>
+      <Section title="Backups">
+        <Backups />
+      </Section>
     </div>
   )
 }
@@ -35,6 +39,26 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="mb-4 text-lg font-semibold">{title}</h2>
       {children}
     </Card>
+  )
+}
+
+function Backups() {
+  const { data: backups, error } = useBackups()
+  if (error) return <ErrorNote>{error.message}</ErrorNote>
+  if (!backups) return <Spinner label="Looking for backups…" />
+  return (
+    <div className="space-y-3">
+      <BackupWarning />
+      <p>
+        {backups.last
+          ? `Last backup: ${shortDate(backups.last)}. ${backups.kept} kept.`
+          : 'No backup yet. The first is made a few minutes after the app starts.'}
+      </p>
+      <p className="text-sm text-gray-600">
+        A backup is made each day the app runs, and test-restored before it’s kept. The files are in
+        the <code>backups/daily</code> folder. The README explains how to restore one.
+      </p>
+    </div>
   )
 }
 

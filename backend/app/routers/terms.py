@@ -283,7 +283,13 @@ def search_terms(
     if pos:
         query = query.where(has_sense(Sense.pos == pos))
     if show == "added":
-        query = query.where(or_(Term.origin == "added", has_sense(Sense.origin != "seed")))
+        query = query.where(
+            or_(
+                Term.origin == "added",
+                Term.queued_at.is_not(None),
+                has_sense(Sense.origin == "added"),
+            )
+        )
     elif show == "no_example":
         query = query.where(~has_sense(func.jsonb_array_length(Sense.examples) > 0))
     elif show == "suspended":

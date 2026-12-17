@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import { BackupWarning } from '@/components/shared/BackupWarning'
 import { Button, Card, ErrorNote, Kbd, Spinner } from '@/components/shared/ui'
 import { useShortcuts } from '@/lib/hooks'
 import { useToday } from '@/lib/queries'
@@ -16,6 +17,7 @@ export function TodayPage() {
   if (!today) return <Spinner label="Loading today…" />
   return (
     <div className="mx-auto max-w-2xl space-y-4">
+      <BackupWarning />
       <Card className="p-5 sm:p-8">
         <h1 className="text-3xl font-semibold text-balance">{headline(today)}</h1>
         <p className="mt-2 text-lg text-gray-600">{details(today)}</p>
