@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { FeedbackView } from '@/components/study/FeedbackView'
 import { MatchSession } from '@/components/study/MatchSession'
@@ -8,16 +8,33 @@ import { QuestionView } from '@/components/study/QuestionView'
 import { SessionFrame, Summary, type Result } from '@/components/study/SessionFrame'
 import { Button, ErrorNote, Spinner } from '@/components/shared/ui'
 import { useAnswer, useSession } from '@/lib/queries'
-import type { Feedback, Question, StudyMode, StudyRequest } from '@/types'
+import { clearSession, loadSession, saveSession } from '@/lib/sessionStore'
+import type { Feedback, MatchBoard, Question, StudyMode, StudyRequest } from '@/types'
 
 /** A missed word comes back after this many other questions. */
 const ASK_AGAIN_AFTER = 5
+
+/** Where a session stands, kept so a refresh can pick it up again. */
+type SavedSession =
+  | {
+      kind: 'questions'
+      questions: Question[]
+      queue: Question[]
+      feedback: Feedback | null
+      choice?: number
+      results: [number, Result][]
+    }
+  | { kind: 'match'; boards: MatchBoard[]; round: number; results: Result[] }
 
 /** Asks questions one at a time. The daily review and the Study screen share it. */
 export function SessionPage({ kind }: { kind: 'today' | 'study' }) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const [params] = useSearchParams()
+  const location = useLocation()
+  const storageKey = location.pathname + location.search
+  // Read once, on arrival. A refresh lands here with the session as it was.
+  const [resumed, setResumed] = useState(() => loadSession<SavedSession>(storageKey))
   const request: StudyRequest | undefined =
     kind === 'study'
       ? {
@@ -27,7 +44,7 @@ export function SessionPage({ kind }: { kind: 'today' | 'study' }) {
           pairs: Number(params.get('pairs')) || undefined,
         }
       : undefined
-  const session = useSession(request)
+  const session = useSession(request, !resumed)
 
   // Everything is saved answer by answer, so leaving is always safe.
   const leave = () => navigate(kind === 'study' ? '/study' : '/')
@@ -39,6 +56,32 @@ export function SessionPage({ kind }: { kind: 'today' | 'study' }) {
     },
     [client],
   )
+
+  if (resumed) {
+    const more =
+      request &&
+      (() => {
+        clearSession(storageKey)
+        setResumed(null)
+      })
+    return resumed.kind === 'match' ? (
+      <MatchSession
+        boards={resumed.boards}
+        restore={resumed}
+        storageKey={storageKey}
+        onLeave={leave}
+        onMore={more}
+      />
+    ) : (
+      <Session
+        questions={resumed.questions}
+        restore={resumed}
+        storageKey={storageKey}
+        onLeave={leave}
+        onMore={more}
+      />
+    )
+  }
 
   if (session.isFetching || !session.data) {
     return (
@@ -61,26 +104,61 @@ export function SessionPage({ kind }: { kind: 'today' | 'study' }) {
   }
   const onMore = request && (() => void session.refetch())
   if (request?.mode === 'match') {
-    return <MatchSession boards={session.data.boards} onLeave={leave} onMore={onMore} />
+    return (
+      <MatchSession
+        boards={session.data.boards}
+        storageKey={storageKey}
+        onLeave={leave}
+        onMore={onMore}
+      />
+    )
   }
-  return <Session questions={session.data.questions} onLeave={leave} onMore={onMore} />
+  return (
+    <Session
+      questions={session.data.questions}
+      storageKey={storageKey}
+      onLeave={leave}
+      onMore={onMore}
+    />
+  )
 }
 
 function Session({
   questions,
+  restore,
+  storageKey,
   onLeave,
   onMore,
 }: {
   questions: Question[]
+  restore?: Extract<SavedSession, { kind: 'questions' }>
+  storageKey: string
   onLeave: () => void
   /** Pull another batch. Only on the Study screen. */
   onMore?: () => void
 }) {
-  const [queue, setQueue] = useState(questions)
-  const [feedback, setFeedback] = useState<Feedback | null>(null)
-  const [choice, setChoice] = useState<number>()
+  const [queue, setQueue] = useState(restore?.queue ?? questions)
+  const [feedback, setFeedback] = useState<Feedback | null>(restore?.feedback ?? null)
+  const [choice, setChoice] = useState<number | undefined>(restore?.choice)
   // First tries only, by word.
-  const [results, setResults] = useState<ReadonlyMap<number, Result>>(new Map())
+  const [results, setResults] = useState<ReadonlyMap<number, Result>>(
+    () => new Map(restore?.results),
+  )
+
+  // Saved after every step, so a refresh lands on the same question. A choice
+  // waiting on the server is left out: until it answers, nothing has happened.
+  useEffect(() => {
+    saveSession<SavedSession>(storageKey, {
+      kind: 'questions',
+      questions,
+      queue,
+      feedback,
+      choice: feedback ? choice : undefined,
+      results: [...results],
+    })
+  }, [storageKey, questions, queue, feedback, choice, results])
+  // Leaving the session for another screen ends it. A refresh never gets here.
+  useEffect(() => () => clearSession(storageKey), [storageKey])
   const answer = useAnswer()
   const screen = useRef<HTMLDivElement>(null)
 

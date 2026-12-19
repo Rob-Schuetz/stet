@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { SenseList } from '@/components/words/SenseView'
 import { Button, ErrorNote, Kbd } from '@/components/shared/ui'
+import { SpeakButton, speak } from '@/components/shared/SpeakButton'
 import { useOverride } from '@/lib/queries'
 import { cn, shortDate } from '@/lib/utils'
 import type { Feedback, Question } from '@/types'
@@ -25,13 +26,15 @@ export function FeedbackView({
     override.mutate(feedback.answer_id, { onSuccess: (r) => onOverridden(r.next_review) })
   }
 
-  const latest = useRef(iWasRight)
+  const latest = useRef({ iWasRight, word: term.word })
   useEffect(() => {
-    latest.current = iWasRight
+    latest.current = { iWasRight, word: term.word }
   })
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'r' && !event.metaKey && !event.ctrlKey) latest.current()
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'r') latest.current.iWasRight()
+      if (event.key === 'p') speak(latest.current.word)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -40,19 +43,35 @@ export function FeedbackView({
   return (
     <>
       <section className="mt-4 rounded-lg border border-gray-200 bg-white p-4 sm:p-5">
-        <p
-          role="status"
-          className={cn('mb-2 font-semibold', right ? 'text-green-700' : 'text-red-700')}
-        >
-          {right ? 'Right' : 'Not quite'}
-        </p>
         {mode === 'choose_meaning' || mode === 'choose_synonym' ? (
-          // The word is already at the top of the screen.
-          <h2 className="sr-only">{term.word}</h2>
+          <>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p
+                role="status"
+                className={cn('font-semibold', right ? 'text-green-700' : 'text-red-700')}
+              >
+                {right ? 'Right' : 'Not quite'}
+              </p>
+              <SpeakButton word={term.word} className="-my-2 -mr-2" />
+            </div>
+            {/* The word is already at the top of the screen. */}
+            <h2 className="sr-only">{term.word}</h2>
+          </>
         ) : (
-          <h2 className="font-word text-4xl leading-tight font-semibold break-words">
-            {term.word}
-          </h2>
+          <>
+            <p
+              role="status"
+              className={cn('mb-2 font-semibold', right ? 'text-green-700' : 'text-red-700')}
+            >
+              {right ? 'Right' : 'Not quite'}
+            </p>
+            <div className="flex items-center gap-1">
+              <h2 className="min-w-0 font-word text-4xl leading-tight font-semibold break-words">
+                {term.word}
+              </h2>
+              <SpeakButton word={term.word} />
+            </div>
+          </>
         )}
         {feedback.message && <p className="text-gray-700">{feedback.message}</p>}
         <div className="mt-3">

@@ -118,10 +118,11 @@ export function useToday() {
 
 /** A session's questions: today's review, or a number of words from the Study
  *  screen. Fetched once per visit. */
-export function useSession(request?: StudyRequest) {
+export function useSession(request?: StudyRequest, enabled = true) {
   return useQuery({
     queryKey: ['session', request],
     queryFn: () => api.post<Session>('/api/sessions', request),
+    enabled,
     staleTime: Infinity,
     gcTime: 0,
     refetchOnMount: 'always',

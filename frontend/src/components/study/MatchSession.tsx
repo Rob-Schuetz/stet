@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { SessionFrame, Summary, type Result } from './SessionFrame'
 import { Button, ErrorNote, Kbd } from '@/components/shared/ui'
 import { useMatch } from '@/lib/queries'
+import { clearSession, saveSession } from '@/lib/sessionStore'
 import { cn } from '@/lib/utils'
 import type { MatchBoard } from '@/types'
 
@@ -11,16 +12,27 @@ const MEANING_KEYS = 'ABCDEFGHIJ'
 
 export function MatchSession({
   boards,
+  restore,
+  storageKey,
   onLeave,
   onMore,
 }: {
   boards: MatchBoard[]
+  /** Where a refreshed session stood: the board it was on, and the boards before. */
+  restore?: { round: number; results: Result[] }
+  storageKey: string
   onLeave: () => void
   onMore?: () => void
 }) {
-  const [round, setRound] = useState(0)
-  const [solved, setSolved] = useState(0)
-  const [results, setResults] = useState<Result[]>([])
+  const [round, setRound] = useState(restore?.round ?? 0)
+  const [solved, setSolved] = useState(restore?.results.length ?? 0)
+  const [results, setResults] = useState<Result[]>(restore?.results ?? [])
+  // Kept board by board: a refresh in the middle of one starts that board over.
+  const [atRoundStart, setAtRoundStart] = useState(restore?.results ?? [])
+  useEffect(() => {
+    saveSession(storageKey, { kind: 'match', boards, round, results: atRoundStart })
+  }, [storageKey, boards, round, atRoundStart])
+  useEffect(() => () => clearSession(storageKey), [storageKey])
   const total = boards.reduce((sum, board) => sum + board.words.length, 0)
   const board = boards[round]
 
@@ -40,6 +52,7 @@ export function MatchSession({
             setResults((all) => [...all, result])
           }}
           onNext={() => {
+            setAtRoundStart(results)
             setRound(round + 1)
             window.scrollTo(0, 0)
           }}
